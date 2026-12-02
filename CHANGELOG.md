@@ -2,6 +2,48 @@
 
 Each problem found in real use gets an entry here: what went wrong, and what changed.
 
+## 0.38.0 - 2026-12-02
+
+- **Premiere Pro 2020.** Julian: "i need the studio shorts application to be able to make copies of the adobe
+  projects and have them accessible with my adobe premiere pro 2020 install so I can work with the application
+  again and get shorts edited. the transcription tool must function without any issues also"
+- **Copies for Premiere 2020.** Premiere opens only projects saved by its own version or an older one: every
+  project here was saved by Premiere 2026 (format 45), Premiere 2020 writes format 38. Changing that number in a
+  copy is not enough - Premiere 2020 said "The project could not be loaded, it may be damaged or contain outdated
+  elements" (tried 2026-12-02). So the copy is rebuilt the way projects move between versions: the toolkit reads the
+  project (no Premiere needed) and writes its timelines as FCP XML (clips on the same tracks at the same times,
+  markers, size and frame rate) plus each timeline's captions as an .srt; a blank project saved by Premiere 2020
+  (`premiere\blank-2020.prproj`) is copied to **`<name> (Premiere 2020).prproj`** next to the original; Premiere
+  2020 opens it and the Captions panel imports everything (`premiere\build-2020.jsx`) and saves. The original is
+  never changed; making the copy again moves the old one into `<name> (Premiere 2020) files\earlier copies`.
+  Button: **Make a Premiere 2020 copy** at the top of a project that 2020 can't open. Command: `to-2020 <project>`,
+  `--all` for every project, `--files-only` for just the XML + .srt. Tested live in Premiere 14.2 on copies of
+  the 2026-10-10 project (1 clip, 1,551 captions) and Chained Together Pt 2 V0.3 (41 cut clips, 47 markers, 3,366
+  captions): same clips, markers, captions and length, 22 s.
+  Not carried over: effects, transitions, speed changes, clip scale/position, titles, caption styling.
+- **A copy shares its original's toolkit folder** (`<name>_captions`, `_shorts`, `_premiere`): same Shorts, caption
+  edits and settings. Captions in a copy are read from the original (exact times, so caption edits keyed by time
+  still match); with no original, from the .srt the 2020 caption clip shows.
+- **Which Premiere.** The toolkit picked "the newest Premiere" by file date - Premiere 2020, installed last, would
+  have won and every Premiere feature would have waited on panels 2020 can't run. Now by version number, and a
+  **Premiere the toolkit uses** choice at the top of a project (setting `premiere` in `~\.shorts-toolkit.json`).
+  Set to 2020 on Albert.
+- **Transcription with Premiere 2020.** 2020 has no Speech to Text (Adobe added it in 2021) and no UXP panels, so
+  "Have Premiere write them" and Auto Run's Premiere captions are off when 2020 is chosen, and step 2's "Make captions"
+  uses the toolkit's own speech recognition (GPU Whisper). Its captions land on a new top video track as Premiere
+  2020 captions (2020 has no caption tracks; the Captions panel used `createCaptionTrack`, which 2020 lacks).
+  Tested live: a fresh 85-minute recording, transcribed on the graphics card with large-v3-turbo and placed in
+  Premiere 2020 in 106 s; the toolkit read 889 of the 890 lines back from the saved project.
+- **Sending Shorts to Premiere 2020** (step 6): they go into `<name> - Shorts (Premiere 2020).prproj`; the drawn
+  caption layer (V3) shows the captions, since the animated caption template needs Premiere 2026. Tested live:
+  vertical timeline, background, scaled recording, caption clips, sound, markers.
+- **Placing markers and cutting at them** work in Premiere 2020 through the Captions panel (tested: 68 markers,
+  95 cuts).
+- Found while testing: the Captions panel looked up an imported file by its URL-encoded name (`a%20b.srt`), so a
+  caption file with a space in its name was imported but never placed. Fixed (`File.decode`).
+- Premiere 2020 logs "Frame substitution recursion attempt aborting" in its Events panel while playing the 60 fps
+  OBS recordings - a decoding warning from Premiere, seen before anything was imported; playback carried on.
+
 ## 0.37.0 - 2026-10-30
 
 - **Funny sounds for the censor.** Julian: "for the censor sound effects section of the toolkit there should be an

@@ -949,8 +949,10 @@ def options(path):
         premiere = premiere_auto.status()
     except Exception as e:                               # never a reason not to show the card
         premiere = dict(installed=False, running=False, error=str(e))
-    o["captions"] = "premiere" if premiere["installed"] else "toolkit"     # Premiere's own, wherever there is a Premiere
-    if not premiere["installed"]:
+    # Premiere's own, wherever there is a Premiere that can transcribe (2026 or newer; 2020 can't)
+    can = premiere.get("installed") and premiere.get("speech")
+    o["captions"] = "premiere" if can else "toolkit"
+    if not can:
         last.pop("captions", None)
     out = dict(defaults=dict(o, **last), kind=I.kind, kinds=[dict(id=k, label=v["label"], about=v["about"]) for k, v in config.KINDS.items()],
                shorts=len(I.cfg["shorts"]), markers=len(I.cfg.get("markers") or []), seconds=round(I.seq.end_s, 1),

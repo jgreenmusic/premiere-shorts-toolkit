@@ -74,11 +74,94 @@ def launch(argv):
         k.SetDllDirectoryW(was.value)
 
 
-def exe():
-    """Where Premiere is installed (the newest, if there are several), or None."""
+CAPTIONS_HELP_2020 = ("In Premiere 2020 open Window > Extensions > Shorts Toolkit - Captions once and leave it docked "
+                      "(Premiere opens it again by itself after that), then try again.")
+
+
+def file_version(path):
+    """(major, minor, patch) of an .exe from its version resource, or (0, 0, 0)."""
+    if os.name != "nt":
+        return (0, 0, 0)
+    import ctypes
+    v = ctypes.windll.version
+    size = v.GetFileVersionInfoSizeW(path, None)
+    if not size:
+        return (0, 0, 0)
+    buf = ctypes.create_string_buffer(size)
+    if not v.GetFileVersionInfoW(path, 0, size, buf):
+        return (0, 0, 0)
+    ptr, n = ctypes.c_void_p(), ctypes.c_uint()
+    if not v.VerQueryValueW(buf, "\\", ctypes.byref(ptr), ctypes.byref(n)) or n.value < 16:
+        return (0, 0, 0)
+    ms, ls = ctypes.cast(ptr, ctypes.POINTER(ctypes.c_uint32))[2:4]
+    return (ms >> 16, ms & 0xFFFF, ls >> 16)
+
+
+def year_of(version):
+    """Premiere's version number -> the year in its name: 14 = 2020, 15 = 2021, 22 on = 2022 on."""
+    major = version[0] if isinstance(version, tuple) else int(version)
+    return {13: 2019, 14: 2020, 15: 2021}.get(major, 2000 + major if major >= 22 else None)
+
+
+def installs():
+    """Every Premiere on this PC, newest version first: [dict(exe, version, year)]."""
     roots = {os.environ.get("ProgramW6432"), os.environ.get("ProgramFiles"), r"C:\Program Files"} - {None, ""}
-    found = [p for r in roots for p in glob.glob(os.path.join(r, "Adobe", "Adobe Premiere Pro*", EXE))]
-    return max(found, key=os.path.getmtime) if found else None
+    found = {os.path.normcase(p): p for r in roots for p in glob.glob(os.path.join(r, "Adobe", "Adobe Premiere Pro*", EXE))}
+    out = []
+    for p in found.values():
+        v = file_version(p)
+        out.append(dict(exe=p, version=v, year=year_of(v) if v[0] else None))
+    return sorted(out, key=lambda x: x["version"], reverse=True)
+
+
+def chosen_year():
+    """The Premiere picked in the toolkit (setting "premiere": 2020, 2026...), or None = the newest."""
+    try:
+        with open(os.path.join(os.path.expanduser("~"), ".shorts-toolkit.json"), encoding="utf-8") as f:
+            y = json.load(f).get("premiere")
+        return int(y) if y else None
+    except (OSError, ValueError, TypeError):
+        return None
+
+
+def exe(year=None):
+    """Where Premiere is installed, or None: that year's if asked, else the one picked in the
+    toolkit, else the newest version (by its version number - not the file date, which an
+    older Premiere installed later would win)."""
+    all_ = installs()
+    want = year or chosen_year()
+    if want:
+        hit = next((i["exe"] for i in all_ if i["year"] == want), None)
+        if hit or year:
+            return hit
+    return all_[0]["exe"] if all_ else None
+
+
+def version(program=None):
+    program = program or exe()
+    return file_version(program) if program else (0, 0, 0)
+
+
+def can_transcribe(program=None):
+    """Adobe's Speech to Text, driven by the toolkit's Speech panel (UXP), needs Premiere 2026 (26.x)
+    or newer. Premiere 2020 has neither Speech to Text (added in 2021) nor UXP panels."""
+    return version(program)[0] >= 26
+
+
+def is_2020(program=None):
+    return version(program)[0] == 14
+
+
+def running_version():
+    """The version of the Premiere that is running, or None."""
+    import psutil
+    for p in psutil.process_iter(["name", "exe"]):
+        if (p.info["name"] or "").lower() == EXE.lower():
+            try:
+                return file_version(p.info["exe"] or p.exe())
+            except (psutil.Error, OSError):
+                return (0, 0, 0)
+    return None
 
 
 def running():
@@ -90,8 +173,12 @@ def running():
 
 
 def status():
-    """For the set-up card: can Premiere write the captions on this PC?"""
-    return dict(installed=bool(exe()), running=running())
+    """For the set-up card and step 1/2: which Premiere the toolkit uses, and can it write the captions?"""
+    program = exe()
+    v = version(program)
+    return dict(installed=bool(program), running=running(), year=year_of(v) if program else None,
+                speech=bool(program) and can_transcribe(program), chosen=chosen_year(),
+                installs=[dict(year=i["year"], version=".".join(map(str, i["version"]))) for i in installs()])
 
 
 def project_for(path):
@@ -142,6 +229,10 @@ def captions(path, sequence=None, style="premiere", punct="keep", say=print, sto
     if not program and start is None:
         raise Problem("Premiere isn't installed on this PC, so it can't write the captions. "
                       "Skip this step to let the toolkit write them from the speech it hears.")
+    if start is None and not can_transcribe(program):
+        raise Problem("Premiere %s can't write captions by itself (Adobe added Speech to Text in Premiere 2021, and the "
+                      "toolkit drives it in 2026 or newer). Let the toolkit write them from the speech it hears instead - "
+                      "it uses the graphics card and takes a minute or two." % year_of(version(program)))
     if start is None:
         if not premiere_install.current():
             say("Putting the toolkit's two panels into Premiere…")
@@ -252,6 +343,9 @@ def shorts_project(folder, name, say=print, start=None):
     program = exe()
     if not program and start is None:
         raise Problem("Premiere isn't installed on this PC. The timeline file is " + lines[0])
+    if start is None and is_2020(program):
+        import premiere2020
+        return premiere2020.shorts_project(folder, name, lines, say)
     if start is None:
         if not premiere_install.current():
             say("Putting the toolkit's Premiere panels in place…")

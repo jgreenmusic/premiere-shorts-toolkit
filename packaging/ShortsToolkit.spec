@@ -43,7 +43,7 @@ for pkg in ("faster_whisper", "ctranslate2", "onnxruntime", "av", "tokenizers", 
 hidden += ["app", "shorts", "captions", "prproj", "pipeline", "config", "screams", "laughs", "sounds",
            "style", "render", "timeline", "music", "bleep", "runtime", "remote", "posting", "youtube_step", "clr",
            "autorun", "stale", "peer", "tiktok_step", "previews", "clip", "bridge", "premiere_install", "premiere_auto", "premiere_export", "speakers", "tracks", "ae_template",
-           "whisper_gpu",
+           "whisper_gpu", "premiere2020", "sfx", "soundlib", "longform",
            # the Post Studio engine
            "poststudio", "generate", "llm", "quick", "store", "publish", "publish.accounts", "publish.net", "publish.youtube", "publish.stats",
            "publish.tiktok", "publish.meta", "publish.postiz", "publish.studio", "analyzers", "analyzers.probe",

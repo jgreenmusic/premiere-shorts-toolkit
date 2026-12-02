@@ -44,6 +44,7 @@ project has several. Add `-h` to any command for all its options. Times are `6:1
 | `moments <project>` | Find what sound-effect rules can react to (screams, laughs, shouted lines, words, pauses). A render or preview does this too when sound effects are on. |
 | `long <project> [--plan] [--premiere] [--preset veryfast]` | The long video: the project's Shorts with the recording around them, as chapters, in `<project>_long\`. `--plan` prints the chapters only; `--premiere` writes one wide timeline instead of rendering. |
 | `to-premiere <project> --one-timeline` | Every Short end to end on one timeline, every caption and beep a clip on it, a marker where each Short starts. |
+| `to-2020 <project> [--all] [--files-only]` | A copy Premiere Pro 2020 can open: `<project> (Premiere 2020).prproj` next to it, built by Premiere 2020 itself (timelines, clips, markers, captions). `--all` = every project in the toolkit's folders that 2020 can't open. `--files-only` writes only the XML + .srt (in `<project> (Premiere 2020) files\`) to import by hand. The original is never changed. |
 | `prepare <project>` | Loud-line and scream data for `animate-captions.jsx`. |
 | `speakers <project> [--people 3]` | Step 5: find who is talking when (voice analysis on this PC; your mic track if the recording has one) so captions can be coloured by speaker. `--people` = how many talk, you included (default: let it decide). Name the voices in step 5. |
 

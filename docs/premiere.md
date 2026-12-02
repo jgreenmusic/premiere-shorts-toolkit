@@ -3,10 +3,39 @@
 The toolkit works without touching Premiere. These pieces are for when you want its results
 **inside** your Premiere project: markers on the timeline, cuts, a caption track.
 
+- [Premiere Pro 2020](#premiere-pro-2020)
 - [The two panels](#the-two-panels)
 - [What they do](#what-they-do)
 - [Scripts](#scripts)
 - [If something doesn't respond](#if-something-doesnt-respond)
+
+## Premiere Pro 2020
+
+**Which Premiere:** the choice at the top of a project ("Premiere the toolkit uses"), saved as `"premiere": 2020`
+in `%USERPROFILE%\.shorts-toolkit.json`. Without it the toolkit uses the newest version installed.
+
+**Projects from a newer Premiere.** Premiere 2020 can't open a project saved by 2021 or later. Press
+**Make a Premiere 2020 copy** at the top of the project (or run `shorts-cli to-2020 "<project>.prproj"`; `--all` for
+every project in the toolkit's folders). The toolkit writes the timelines as FCP XML and the captions as .srt into
+`<name> (Premiere 2020) files\`, copies the blank 2020 project to `<name> (Premiere 2020).prproj` next to the
+original, opens it in Premiere 2020 and has the Captions panel import everything and save. Open that copy in
+Premiere 2020. It uses the same toolkit folder as the original, so Shorts and edits are shared.
+
+What comes across: every timeline with something on it, clips on the same tracks at the same times, markers, the
+timeline size and frame rate, captions (as Premiere 2020 captions on the top video track). What doesn't: effects,
+transitions, speed changes, clip scale/position, titles, caption styling.
+
+By hand, without the toolkit driving Premiere: `to-2020 "<project>.prproj" --files-only`, then in Premiere 2020
+File > New Project, File > Import the .xml from that folder, import the .srt and drag it onto the top video track.
+
+**What 2020 can't do:** Speech to Text (Adobe added it in 2021) and UXP panels (the Speech panel). So with 2020
+the captions come from the toolkit's own speech recognition (graphics card), "Have Premiere write them" is off,
+and Shorts sent to Premiere use the drawn caption layer instead of the animated caption template (that needs
+Premiere 2026). Markers, cutting at markers, caption import and the Shorts send all work through the Captions panel
+(Window > Extensions > Shorts Toolkit - Captions - open it once and leave it docked).
+
+**Why not just change the version number in the file?** Tried: Premiere 2020 refuses the edited file ("The project
+could not be loaded, it may be damaged or contain outdated elements"). A 2026 project uses objects 2020 doesn't know.
 
 ## The two panels
 

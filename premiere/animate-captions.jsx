@@ -79,7 +79,7 @@ var CAPTION_Y   = 0.75;               // only if the text layer has no Scale of 
     function norm(s) { return String(s).toLowerCase().replace(/[^a-z0-9']/g, ""); }
     function emphasisFile() {
         if (!app.project.path) return null;
-        var p = String(app.project.path).replace(/\.prproj$/i, "").replace(/_captions-synced(-v\d+)?$/, "");
+        var p = String(app.project.path).replace(/\.prproj$/i, "").replace(/ \(Premiere 2020\)$/, "").replace(/_captions-synced(-v\d+)?$/, "");
         var f = new File(p + "_captions/premiere-emphasis.csv");
         return f.exists ? f : null;
     }

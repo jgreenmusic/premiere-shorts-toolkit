@@ -277,7 +277,7 @@ function drawSetup() {
   const O = A.opts, d = O.defaults, st = A.st;
   const f = A.form = A.form || { find: O.shorts ? store.get("auto-find", true) : true, count: d.count, min: d.min, max: d.max, include_existing: false,
     look: "", preset: d.preset, posts: d.posts, start_ai: d.start_ai, captions: d.captions, cap_style: d.cap_style };
-  const P = O.premiere || {}, byPremiere = f.captions === "premiere" && P.installed;
+  const P = O.premiere || {}, byPremiere = f.captions === "premiere" && P.installed && P.speech;
   put("setup", `
   <div class="card">
     <h2>${esc(st.name)}</h2>
@@ -307,7 +307,7 @@ function drawSetup() {
       <div class="v"><div>This project has ${O.premiere_captions.toLocaleString()} Premiere captions already. The run checks their timing against the speech and uses them.</div></div>`
       : `<div class="k">Captions</div>
       <div class="v">
-        <label class="opt"><input type="radio" name="caps" value="premiere" ${byPremiere ? "checked" : ""} ${P.installed ? "" : "disabled"}> <b>Premiere writes them</b>
+        <label class="opt"><input type="radio" name="caps" value="premiere" ${byPremiere ? "checked" : ""} ${P.installed && P.speech ? "" : "disabled"}> <b>Premiere writes them</b>
           <span class="hint">— Adobe Speech to Text. Premiere is opened for you${O.clip ? " and makes a project next to the recording (same name, .prproj)" : ""}; the captions become a real caption track you can edit later, there or here.</span></label>
         <div style="padding-left:29px;margin-bottom:6px"><select class="text" id="fCapStyle">
           <option value="premiere" ${f.cap_style === "short" ? "" : "selected"}>Lines as Premiere makes them — up to 42 characters</option>
@@ -343,6 +343,7 @@ function setupStatus() {
     : O.ai.up ? "The local AI is running." : "The local AI is off right now.";
   const pr = $("#prLine"), P = O.premiere || {};
   if (pr) pr.textContent = !P.installed ? "Premiere isn't installed on this PC, so the toolkit writes the captions."
+    : !P.speech ? `Premiere ${P.year || ""} can't write captions by itself (Speech to Text came in Premiere 2021), so the toolkit writes them.`
     : P.running ? "Premiere is open — the run uses it as it is." : "Premiere is closed — the run starts it by itself.";
   const y = O.youtube;
   $("#ytLine").textContent = !y ? "" : !y.connected ? "YouTube isn't connected on this PC yet — the run still does everything up to Posts."
@@ -457,7 +458,7 @@ function stageCard(s, st, rv) {
       <div class="acts">
         ${s.id === "post" && s.state === "needs" ? `<button class="btn" data-act="ai">Start the AI</button><button class="btn" data-act="retry" data-stage="post" ${busy ? "disabled" : ""}>Try again</button>` : ""}
         ${isPub ? `<button class="btn" data-act="plan" ${busy ? "disabled" : ""}>Check again</button>` : ""}
-        ${s.id === "captions" && rv.captions.source === "toolkit" && (A.opts.premiere || {}).installed && st.run.status !== "failed" && st.run.status !== "stopped"
+        ${s.id === "captions" && rv.captions.source === "toolkit" && (A.opts.premiere || {}).installed && (A.opts.premiere || {}).speech && st.run.status !== "failed" && st.run.status !== "stopped"
           ? `<button class="btn" data-act="premiere" ${busy ? "disabled" : ""} title="Premiere opens, Adobe Speech to Text writes the captions as a real caption track, and the Shorts are marked for rendering again">Have Premiere write them</button>` : ""}
         <button class="btn" data-act="edit" data-tab="${s.id}" data-label="${s.n} · ${esc(s.label)}" title="Open this step of the toolkit right here">Edit</button>
         <button class="btn" data-act="toolkit" data-tab="${s.id}" title="Show this step in the Shorts Toolkit window instead">In Toolkit ↗</button>

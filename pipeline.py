@@ -15,7 +15,8 @@ class ProjectError(Exception):
 
 
 def outdir_for(project_path):
-    base = re.sub(r"_captions-synced(-v\d+)?$", "", os.path.splitext(project_path)[0])
+    from prproj import base_stem
+    base = base_stem(project_path)
     return base, base + "_captions"
 
 

@@ -6,11 +6,35 @@ NEW file - the original project is never touched.
 """
 import base64
 import gzip
+import os
 import re
 import struct
 from dataclasses import dataclass, field
 
 TICKS = 254016000000  # Premiere ticks per second
+
+SYNCED_RE = re.compile(r"_captions-synced(?:-v(\d+))?$")
+COPY_2020 = " (Premiere 2020)"     # premiere2020.py: "<name> (Premiere 2020).prproj" next to <name>.prproj
+CAPTION_FILES = (".srt", ".scc", ".mcc", ".stl", ".vtt", ".xml", ".dfxp")
+
+
+def base_stem(path):
+    """The path without extension of the project whose toolkit data this one uses: a synced copy
+    (<name>_captions-synced[-vN]) and a Premiere 2020 copy (<name> (Premiere 2020)) share their
+    original's <name>_captions, <name>_shorts... folders."""
+    stem = os.path.splitext(path)[0]
+    if stem.endswith(COPY_2020):
+        stem = stem[:-len(COPY_2020)]
+    return SYNCED_RE.sub("", stem)
+
+
+def original_of_copy(path):
+    """For a Premiere 2020 copy: the newer project it was made from, if it is still there."""
+    stem = os.path.splitext(path)[0]
+    if not stem.endswith(COPY_2020):
+        return None
+    orig = stem[:-len(COPY_2020)] + ".prproj"
+    return orig if os.path.exists(orig) else None
 
 
 @dataclass
@@ -109,7 +133,29 @@ class Project:
         out = []
         for m in re.finditer(r'<Sequence ObjectUID="([^"]+)"', self.xml):
             out.append(self._sequence(m.group(1)))
+        self._borrow_captions(out)
         return out
+
+    def _borrow_captions(self, seqs):
+        """A Premiere 2020 copy holds its captions in Premiere 2020's older caption format, which
+        this reader doesn't parse - so its timelines take the captions of the same timeline in the
+        original project (same times: the copy was built from it). Their positions in the XML are
+        the original's, so they are marked as not patchable (write_patched skips them)."""
+        orig = original_of_copy(self.path)
+        if not orig:
+            return
+        try:
+            theirs = {s.name: s for s in Project(orig).sequences()}
+        except (OSError, ValueError, EOFError):
+            return
+        for s in seqs:
+            o = theirs.get(s.name)
+            # the original's exact times win over the copy's .srt (rounded to the millisecond): caption
+            # edits are keyed by start time, and a rounding difference would lose them
+            if o and o.captions and (not s.captions or getattr(s, "from_srt", False)):
+                s.captions = [Caption(c.index, c.start, c.end, c.text, dict.fromkeys(("Start", "End", "InPoint", "OutPoint", "clip_id")))
+                              for c in o.captions]
+                s.caption_frame = o.caption_frame
 
     def _tracks(self, group_id):
         return re.findall(r'<Track Index="\d+" Object(?:Ref|URef)="([^"]+)"', self._obj(group_id))
@@ -121,7 +167,7 @@ class Project:
         seq = self._obj(uid)
         name = re.search(r"<Name>([^<]*)</Name>", seq).group(1)
         groups = re.findall(r"<Second Object(?:Ref|URef)=\"([^\"]+)\"", seq)
-        audio, captions, video, cap_frame = [], [], [], TICKS // 60
+        audio, captions, video, cap_frame, srt_clips = [], [], [], TICKS // 60, []
         for gid in groups:
             tag = self._index[gid][0]
             if tag == "VideoTrackGroup":
@@ -132,7 +178,10 @@ class Project:
                                 v = self._audio_item(n, iid)
                             except (AttributeError, KeyError, TypeError):
                                 continue            # graphics/titles: no media
-                            if v.path:
+                            # a Premiere 2020 caption clip (an imported .srt on a video track) is not video
+                            if v.path and v.path.lower().endswith(CAPTION_FILES):
+                                srt_clips.append(v)
+                            elif v.path:
                                 video.append(v)
             elif tag == "AudioTrackGroup":
                 for n, tid in enumerate(self._tracks(gid), 1):
@@ -148,6 +197,8 @@ class Project:
                         if self._index[iid][0] == "CaptionDataClipTrackItem":
                             captions.append(self._caption(iid))
         audio.sort(key=lambda a: (a.start, a.track))
+        if not captions and srt_clips:
+            captions = [_srt_caption(c) for c in _srt_captions(srt_clips)]
         captions.sort(key=lambda c: c.start)
         # A styled block is style strings then the text, text LAST: [font, text]
         # or, since Premiere added caption animation, [AnimationType, font, text].
@@ -159,7 +210,9 @@ class Project:
                               if b and (len(b) > 1 or b[0] not in style)).strip()
             del c._strings
         video.sort(key=lambda v: (v.start, v.track))
-        return Sequence(name, audio, captions, cap_frame, video, self._markers(seq))
+        out = Sequence(name, audio, captions, cap_frame, video, self._markers(seq))
+        out.from_srt = bool(srt_clips) and all(getattr(c, "from_srt", False) for c in captions)
+        return out
 
     def _markers(self, seq):
         import json
@@ -223,6 +276,8 @@ class Project:
                 continue
             if not all(c.spans[k] for k in ("Start", "End", "InPoint", "OutPoint")):
                 continue                  # a value Premiere left out (0): can't rewrite in place, skip
+            if not c.spans.get("clip_id"):
+                continue                  # borrowed from the original (a Premiere 2020 copy): not in this file
             if c.spans["clip_id"] in seen:
                 raise RuntimeError("caption clip %s is shared - refusing to patch" % c.spans["clip_id"])
             seen.add(c.spans["clip_id"])
@@ -239,6 +294,39 @@ class Project:
         with gzip.open(out_path, "wb") as f:
             f.write(xml.encode("utf-8"))
         return len(edits) // 4
+
+
+def _srt_captions(clips):
+    """Premiere 2020 captions: each caption clip shows a stretch of an imported .srt. Read that file
+    (if it is still there) and place its lines on the timeline. -> [(start ticks, end ticks, text)].
+    Text retyped in Premiere's Captions panel lives in the project, not the file, so it isn't seen."""
+    out = []
+    for c in clips:
+        if not c.path.lower().endswith(".srt") or not os.path.exists(c.path):
+            continue
+        with open(c.path, encoding="utf-8-sig", errors="replace") as f:
+            blocks = re.split(r"\r?\n\s*\r?\n", f.read().strip())
+        for b in blocks:
+            m = re.search(r"(\d+):(\d\d):(\d\d)[,.](\d{1,3})\s*-->\s*(\d+):(\d\d):(\d\d)[,.](\d{1,3})", b)
+            if not m:
+                continue
+            g = m.groups()
+            t0 = int(g[0]) * 3600 + int(g[1]) * 60 + int(g[2]) + int(g[3].ljust(3, "0")) / 1000
+            t1 = int(g[4]) * 3600 + int(g[5]) * 60 + int(g[6]) + int(g[7].ljust(3, "0")) / 1000
+            text = " ".join(l.strip() for l in b[m.end():].strip().splitlines() if l.strip())
+            s, e = round(t0 * TICKS), round(t1 * TICKS)
+            if e <= c.src_in or s >= c.src_out:               # outside the part of the file this clip shows
+                continue
+            s, e = max(s, c.src_in), min(e, c.src_out)
+            out.append((c.start + s - c.src_in, c.start + e - c.src_in, text))
+    return out
+
+
+def _srt_caption(t):
+    c = Caption(0, t[0], t[1], "", dict.fromkeys(("Start", "End", "InPoint", "OutPoint", "clip_id")))
+    c._strings = [[t[2]]] if t[2] else []
+    c.from_srt = True
+    return c
 
 
 def _num(tag, text):

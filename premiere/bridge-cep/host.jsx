@@ -56,7 +56,8 @@ function shortsUseSequence(p, seqName) {
 }
 
 // run one of the toolkit's premiere/*.jsx scripts on the open project; the script's
-// last value is its message
+// last value is its message. seqName "*" = the script needs no timeline (a project with none
+// yet, e.g. the blank Premiere 2020 project a copy is built in).
 function shortsRunScript(scriptPath, seqName, projectPath) {
     try {
         var p = app.project;
@@ -64,7 +65,7 @@ function shortsRunScript(scriptPath, seqName, projectPath) {
         if (projectPath && !shortsSame(p.path, projectPath)) {
             return "ERR:Premiere has \"" + p.name + "\" open - open " + projectPath.replace(/^.*[\\\/]/, "") + " in Premiere, then try again.";
         }
-        if (!shortsUseSequence(p, seqName)) return "ERR:No sequence is open.";
+        if (seqName != "*" && !shortsUseSequence(p, seqName)) return "ERR:No sequence is open.";
         var f = new File(scriptPath);
         if (!f.exists) return "ERR:Script not found: " + scriptPath;
         var r = $.evalFile(f);
@@ -96,12 +97,26 @@ function shortsImportCaptions(srtPath, seqName, projectPath) {
         if (!bin) bin = p.rootItem.createBin("Shorts Toolkit captions");
         if (!bin) bin = p.rootItem;
         if (!p.importFiles([f.fsName], true, bin, false)) return "ERR:Premiere couldn't import " + f.name;
-        var item = shortsFindChild(bin, f.name) || shortsFindChild(bin, f.name.replace(/\.srt$/i, ""));
+        var fname = File.decode(f.name);
+        var item = shortsFindChild(bin, fname) || shortsFindChild(bin, fname.replace(/\.srt$/i, ""));
         if (!item) return "ERR:Imported " + f.name + " but couldn't find it in the Project panel.";
 
-        seq.createCaptionTrack(item, 0, Sequence.CAPTION_FORMAT_SUBTITLE);
+        if (typeof seq.createCaptionTrack == "function") {
+            seq.createCaptionTrack(item, 0, Sequence.CAPTION_FORMAT_SUBTITLE);
+            p.save();
+            return "OK:Caption track added to \"" + seq.name + "\" and the project saved.";
+        }
+        // Premiere 2020 (14.x) has no caption tracks: its captions are a clip on a video track.
+        // Put it on a new video track above everything, so nothing already there is covered.
+        app.enableQE();
+        var n = seq.videoTracks.numTracks;
+        qe.project.getActiveSequence().addTracks(1, n, 0);
+        if (seq.videoTracks.numTracks <= n) return "ERR:Premiere couldn't add a video track for the captions.";
+        var tr = seq.videoTracks[seq.videoTracks.numTracks - 1];
+        tr.overwriteClip(item, 0);
+        if (!tr.clips.numItems) return "ERR:Premiere imported the captions but couldn't put them on the timeline - drag " + f.name + " from the Project panel onto the top video track.";
         p.save();
-        return "OK:Caption track added to \"" + seq.name + "\" and the project saved.";
+        return "OK:Captions added to \"" + seq.name + "\" on video track " + seq.videoTracks.numTracks + " (Premiere 2020 captions) and the project saved.";
     } catch (e) {
         return "ERR:" + e;
     }

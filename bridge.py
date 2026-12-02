@@ -80,7 +80,8 @@ MARKER_SCRIPTS = {"suggested-markers.jsx": ("Suggested: ", 4, "suggested-markers
 
 
 def outdir_of(project):
-    return re.sub(r"_captions-synced(-v\d+)?$", "", os.path.splitext(project)[0]) + "_captions"
+    from prproj import base_stem
+    return base_stem(project) + "_captions"
 
 
 def read_marker_csv(path):

@@ -18,7 +18,8 @@ def project_shorts(project_path):
     """[(index, short, rendered video path)] for a project (same rule as app._project_shorts)."""
     import config
     from shorts import safe_name
-    base = SYNCED.sub("", os.path.splitext(project_path)[0])
+    from prproj import base_stem
+    base = base_stem(project_path)
     cfg = config.load(base + "_captions")
     return [(i, x, os.path.join(base + "_shorts", safe_name(x["name"]) + ".mp4")) for i, x in enumerate(cfg["shorts"])]
 

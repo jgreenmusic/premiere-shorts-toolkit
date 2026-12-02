@@ -501,15 +501,17 @@ function renderInner() {
       <span class="pill"><b>${seq.seconds ? hms(seq.seconds) : "—"}</b> long</span>
       ${I.speech ? `<span class="pill"><b>${(seq.captions || 0).toLocaleString()}</b> captions${seq.captions ? "" : " — made from speech"}</span>` : `<span class="pill">no captions</span>`}
       <span class="pill"><b>${(seq.markers || 0) + (C.markers || []).length}</b> markers</span>
-      <span class="pill">${I.clip ? "Video clip" : /_captions-synced/.test(name) ? "Synced copy" : "Original"}</span>
+      <span class="pill" ${I.premiere && I.premiere.is_copy ? `title="Made from the original for Premiere 2020. Shorts, edits and settings are shared with it; captions are read from the original."` : ""}>${I.clip ? "Video clip" : I.premiere && I.premiere.is_copy ? "Premiere 2020 copy" : /_captions-synced/.test(name) ? "Synced copy" : "Original"}</span>
     </div></div>
     <label class="field" style="min-width:190px" title="${esc((I.kinds.find(k => k.id === I.kind) || {}).about || "")}">What is it?
       <select class="text" id="kindPick">${I.kinds.map(k => `<option value="${k.id}" ${k.id === I.kind ? "selected" : ""}>${esc(k.label)}</option>`).join("")}</select></label>
     ${I.sequences.length > 1 ? `<label class="field" style="min-width:220px">Sequence
       <select class="text" id="seqPick">${I.sequences.map(s => `<option ${s.name === I.sequence ? "selected" : ""}>${esc(s.name)}</option>`).join("")}</select></label>` : ""}
   </div>
+  ${premiereCard(I)}
   <nav class="tabs">${tabs.map(([k, l]) => `<button class="tab ${S.tab === k ? "on" : ""}" data-tab="${k}">${l}${counts[k] ? `<span class="count">${counts[k]}</span>` : ""}</button>`).join("")}</nav>
   <div id="view"></div>`;
+  wirePremiereCard(I);
   $$("[data-tab]").forEach(b => b.onclick = () => { S.tab = b.dataset.tab; store.set("tab", S.tab); render(true); });
   const sp = $("#seqPick"); if (sp) sp.onchange = () => saveCfg({ sequence: sp.value }).then(() => select(S.current, true));
   const kp = $("#kindPick"); kp.onchange = () => saveCfg({ kind: kp.value }, false).then(() => select(S.current, true))
@@ -523,6 +525,62 @@ function renderInner() {
   wireCommon();
 }
 const dis = () => S.busy ? "disabled" : "";
+
+// ---- Which Premiere, and Premiere 2020 copies (premiere2020.py). Premiere opens only projects saved
+// by its own version or an older one, so a project from Premiere 2026 gets a copy rebuilt for 2020.
+function premiereCard(I) {
+  const P = I.premiere;
+  if (!P || P.clip || !P.installs || !P.installs.length) return "";
+  const J = W.c20 || {}, mine = J.path === S.current, on = !!J.running && mine;
+  const needs = P.year_2020 && !P.opens_in_2020 && !P.is_copy;
+  const pick = P.installs.length > 1 ? `<label class="field" style="min-width:210px" title="The Premiere the toolkit opens and sends things to.">Premiere the toolkit uses
+      <select class="text" id="prPick"><option value="" ${P.chosen ? "" : "selected"}>The newest (${P.installs[0].year})</option>
+      ${P.installs.map(i => `<option value="${i.year}" ${P.chosen === i.year ? "selected" : ""}>Premiere Pro ${i.year} (${i.version})</option>`).join("")}</select></label>` : "";
+  if (!needs && !pick) return "";
+  if (!needs) return `<div class="card" style="padding:12px 16px"><div class="row" style="gap:16px;flex-wrap:wrap;align-items:flex-end">${pick}
+      <span class="hint">${P.year === 2020 ? "Premiere 2020 has no Speech to Text: captions come from the toolkit's own speech recognition (graphics card)." : P.speech ? "This Premiere can write captions with Adobe Speech to Text." : ""}</span></div></div>`;
+  const made = P.copy ? `<b>${esc(P.copy_name)}</b> is next to it.` : "";
+  return `<div class="card" style="padding:14px 16px">
+    <div class="card-head" style="margin-bottom:${mine && (J.lines || []).length ? 10 : 0}px"><div class="grow"><h3>Premiere 2020 can't open this project</h3>
+      <p>It was saved by a newer Premiere${P.format === 45 ? " (2026)" : ""}. The toolkit can rebuild it for Premiere 2020: same timelines, clips, markers and captions, saved as
+      <b>${esc(P.copy_name)}</b> next to it. The original stays as it is. ${made} Effects, transitions, speed changes and clip scale/position don't come across.</p></div>
+      ${pick}
+      <button class="btn ${P.copy ? "" : "primary"}" id="c20Go" ${on || S.busy ? "disabled" : ""}>${on ? "Building in Premiere 2020…" : P.copy ? "Make the copy again" : "Make a Premiere 2020 copy"}</button>
+      ${on ? `<button class="btn" id="c20Stop">Stop</button>` : ""}
+      ${P.copy && !on ? `<button class="btn primary" id="c20Open">Work on the copy</button>` : ""}</div>
+    ${mine && (J.lines || []).length ? `<div class="result"><pre class="hint" style="white-space:pre-wrap;margin:0;max-height:180px;overflow:auto">${esc(J.lines.join("\n"))}</pre></div>` : ""}
+    ${mine && J.error ? `<p style="color:var(--bad);margin:10px 0 0">${esc(J.error)}</p>` : ""}
+  </div>`;
+}
+function wirePremiereCard(I) {
+  const pk = $("#prPick");
+  if (pk) pk.onchange = async () => {
+    try { await api("/api/premiere/choose", { year: pk.value }); toast(pk.value ? `The toolkit now uses Premiere Pro ${pk.value}` : "The toolkit now uses the newest Premiere", true); }
+    catch (e) { return toast(e.message); }
+    select(S.current, true);
+  };
+  const go = $("#c20Go");
+  if (go) go.onclick = async () => {
+    try { W.c20 = await api("/api/premiere2020/copy", { path: S.current }); } catch (e) { return toast(e.message); }
+    render(); c20Poll();
+  };
+  const st = $("#c20Stop"); if (st) st.onclick = () => api("/api/premiere2020/stop", {}).then(c20Poll);
+  const op = $("#c20Open"); if (op) op.onclick = () => select(I.premiere.copy);
+  if (W.c20 && W.c20.running && !W.c20Timer) c20Poll();
+}
+async function c20Poll() {
+  clearTimeout(W.c20Timer); W.c20Timer = null;
+  let J; try { J = await api("/api/premiere2020"); } catch (e) { return; }
+  const was = W.c20, changed = JSON.stringify(was) !== JSON.stringify(J);
+  W.c20 = J;
+  if (J.running) W.c20Timer = setTimeout(c20Poll, 1000);
+  if (was && was.running && !J.running) {
+    await loadState();
+    if (J.copy) toast("Premiere 2020 copy saved: " + J.copy.split(/[\\/]/).pop(), true);
+    if (J.path === S.current) return select(S.current, true);
+  }
+  if (changed && J.path === S.current) render();
+}
 
 // ---- Markers (step 1): the toolkit marks the best moments; + More always digs up more
 const mkList = () => S.info.config.markers || [];
@@ -2495,7 +2553,8 @@ function viewCaptions() {
   </div>
   <div class="card">
     <div class="card-head"><div class="grow"><h3>Timing inside Premiere too</h3><p>For finishing in Premiere: the same fix written into a <b>new copy</b> of the project — the original is never changed.</p></div>
-      <button class="btn" data-run="fix" ${dis()}>Create synced copy</button></div>
+      ${I.premiere && I.premiere.opens_in_2020 ? `<span class="hint" style="max-width:340px">Not for Premiere 2020 projects (their captions are a different kind). Renders get the fixed timing anyway.</span>`
+        : `<button class="btn" data-run="fix" ${dis()}>Create synced copy</button>`}</div>
     ${synced.length ? `<div class="row">${synced.map(p => `<button class="btn" data-select="${esc(p.path)}">${esc(p.version)} · ${ago(p.modified)}</button>`).join("")}</div>` : ""}
     ${R.too_short ? `<p class="hint" style="margin:12px 0 0">${R.too_short} captions are too short to read and have no room to grow. <button class="btn link" data-open="${esc(I.outdir)}\\too-short-captions.txt">See list</button></p>` : ""}
   </div>`;
@@ -2531,12 +2590,13 @@ function viewClipCaptions() {
     <p>A plain video file has no Premiere captions, so the toolkit writes its own from the speech (1–3 words at a time) for everything it renders. There is nothing to press here for that. To fix a caption, open a Short in step 3 and use the caption list beside it.</p></div></div></div>
   <div class="card"><div class="card-head"><div class="grow"><h3>Or have Premiere write them</h3>
     <p>Premiere opens by itself, makes a project next to the recording (same name, .prproj) and Adobe Speech to Text writes the captions as a real caption track. The toolkit then moves to that project, with the same Shorts and settings. The recording itself is not changed.</p></div>
-    <button class="btn primary" id="pcGo" ${on || S.busy || (W.auto && !P.installed) ? "disabled" : ""}>${on ? "Premiere is at it…" : "Have Premiere write them"}</button>
+    <button class="btn primary" id="pcGo" ${on || S.busy || (W.auto && (!P.installed || !P.speech)) ? "disabled" : ""}>${on ? "Premiere is at it…" : "Have Premiere write them"}</button>
     ${on ? `<button class="btn" id="pcStop">Stop</button>` : ""}</div>
     <label class="field" style="max-width:420px">Caption lines<select class="text" id="pcStyle">
       <option value="premiere" ${store.get("capStyle", "premiere") === "premiere" ? "selected" : ""}>As Premiere makes them — up to 42 characters</option>
       <option value="short" ${store.get("capStyle", "premiere") === "short" ? "selected" : ""}>Short lines — 1 to 3 words</option></select></label>
-    ${W.auto && !P.installed ? `<p class="hint" style="margin:10px 0 0">Premiere isn't installed on this PC.</p>` : ""}
+    ${W.auto && !P.installed ? `<p class="hint" style="margin:10px 0 0">Premiere isn't installed on this PC.</p>`
+      : W.auto && !P.speech ? `<p class="hint" style="margin:10px 0 0">Premiere ${P.year || ""} can't write captions by itself (Speech to Text came in Premiere 2021; the toolkit drives it in 2026 or newer). The toolkit's own captions above are what you get — pick another Premiere at the top if one is installed.</p>` : ""}
     ${mine && (P.lines || []).length ? `<div class="result" style="margin-top:14px"><pre class="hint" style="white-space:pre-wrap;margin:0;max-height:200px;overflow:auto">${esc(P.lines.join("\n"))}</pre></div>` : ""}
     ${mine && P.error ? `<p style="color:var(--bad);margin:12px 0 0">${esc(P.error)}</p>` : ""}
   </div>`;
@@ -2585,7 +2645,8 @@ function wirePanelStatus() {
 }
 function viewMakeCaptions() {
   const B = W.bridge, P = (B && B.panels) || {}, job = B && B.job, inst = B && B.installed;
-  const engine = store.get("capEngine", "adobe"), style = store.get("capStyle", "premiere"), autoNext = store.get("capNext", true);
+  const PR = S.info.premiere || {}, noSpeech = PR.installed && !PR.speech;      // Premiere 2020: no Speech to Text
+  const engine = noSpeech ? "whisper" : store.get("capEngine", "adobe"), style = store.get("capStyle", "premiere"), autoNext = store.get("capNext", true);
   const dot = (p, label) => `<span class="pill"><span class="dot ${p && p.connected ? "ok" : ""}" style="display:inline-block;margin-right:6px"></span>${label}: <b>${p && p.connected ? "connected" : "not seen"}</b></span>`;
   const active = job && ["speech", "words", "srt", "import"].includes(job.step) && job.project === S.current;
   const mine = job && job.project === S.current && job.step !== "idle";
@@ -2597,7 +2658,7 @@ function viewMakeCaptions() {
       <div>
         <h4 style="margin:0 0 8px;font-size:15.5px">Automatic — the toolkit drives Premiere</h4>
         <label class="field">Speech<select class="text" id="capEngine">
-          <option value="adobe" ${engine === "adobe" ? "selected" : ""}>Adobe Speech to Text (inside Premiere)</option>
+          <option value="adobe" ${engine === "adobe" ? "selected" : ""} ${noSpeech ? "disabled" : ""}>Adobe Speech to Text (inside Premiere)${noSpeech ? ` — not in Premiere ${PR.year}` : ""}</option>
           <option value="whisper" ${engine === "whisper" ? "selected" : ""}>Toolkit speech (Whisper, on this PC)</option></select></label>
         <label class="field" style="margin-top:8px">Caption lines<select class="text" id="capStyle">
           <option value="premiere" ${style === "premiere" ? "selected" : ""}>Premiere style — up to 42 characters</option>
@@ -2613,8 +2674,9 @@ function viewMakeCaptions() {
       </div>
       <div>
         <h4 style="margin:0 0 8px;font-size:15.5px">By hand — you click, the toolkit watches</h4>
-        <ol class="howto"><li>Premiere: <b>Window › Text</b> → <b>Transcript</b> → <b>Transcribe sequence</b>.</li>
-          <li><b>Captions</b> → <b>Create captions</b> (your caption preset and style). No periods? Tick <b>Remove Punctuation</b> in that dialog.</li><li><b>Ctrl+S</b>.</li></ol>
+        ${noSpeech ? `<p class="hint" style="margin:0 0 8px">Premiere ${PR.year} has no Transcribe or Create captions. Use the automatic way with <b>Toolkit speech</b>: the captions land on a new top video track (Premiere ${PR.year} captions, editable in Window › Captions). Or make your own captions there and save.</p>`
+        : `<ol class="howto"><li>Premiere: <b>Window › Text</b> → <b>Transcript</b> → <b>Transcribe sequence</b>.</li>
+          <li><b>Captions</b> → <b>Create captions</b> (your caption preset and style). No periods? Tick <b>Remove Punctuation</b> in that dialog.</li><li><b>Ctrl+S</b>.</li></ol>`}
         <div class="row" style="margin-top:10px">${W.on && W.for === S.current
           ? `<span class="pill"><span class="dot run" style="display:inline-block;margin-right:6px"></span>Watching — save in Premiere when the captions are made</span><button class="btn" id="capUnwatch">Stop watching</button>`
           : `<button class="btn" id="capWatch">Watch for captions</button>`}</div>
@@ -2631,7 +2693,7 @@ function viewMakeCaptions() {
   $("#capPunct").onchange = e => saveCfg({ look: { punct: e.target.value } }, false);
   $("#capNext").onchange = e => { store.set("capNext", e.target.checked); render(); };
   $("#capGo").onclick = async () => {
-    try { await api("/api/bridge/start", { path: S.current, engine: store.get("capEngine", "adobe"), style: store.get("capStyle", "premiere") }); }
+    try { await api("/api/bridge/start", { path: S.current, engine, style: store.get("capStyle", "premiere") }); }
     catch (e) { return toast(e.message); }
     watch(true); bridgePoll();
   };

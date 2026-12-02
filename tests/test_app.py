@@ -41,7 +41,7 @@ def cli(*argv, timeout=600):
 def commands():
     """The command names shorts.py accepts, read from its own help."""
     code, out = cli("-h")
-    return set(re.search(r"\{([a-z,-]+)\}", out).group(1).split(","))
+    return set(re.search(r"\{([a-z0-9,-]+)\}", out).group(1).split(","))
 
 
 class Served:
@@ -114,7 +114,7 @@ class QuickParts(unittest.TestCase):
 
     def test_documented_commands_exist(self):
         with open(os.path.join(ROOT, "docs", "commands.md"), encoding="utf-8") as f:
-            documented = set(re.findall(r"^\| `([a-z-]+)[ `]", f.read(), flags=re.M)) - {"python"}
+            documented = set(re.findall(r"^\| `([a-z0-9-]+)[ `]", f.read(), flags=re.M)) - {"python"}
         names = commands()
         self.assertFalse(documented - names, "docs\\commands.md lists commands that do not exist")
         self.assertFalse(names - documented, "commands missing from docs\\commands.md")

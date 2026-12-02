@@ -94,7 +94,8 @@ SYNCED = re.compile(r"_captions-synced(?:-v(\d+))?$")
 
 
 def base_of(path):
-    return SYNCED.sub("", os.path.splitext(path)[0])
+    from prproj import base_stem
+    return base_stem(path)
 
 
 def list_projects():
@@ -107,8 +108,10 @@ def list_projects():
             seen.add(p)
             stem = os.path.splitext(os.path.basename(p))[0]
             m = SYNCED.search(stem)
+            from prproj import COPY_2020
             out.append(dict(path=p, name=stem, base=os.path.basename(base_of(p)),
-                            version=("synced v%s" % (m.group(1) or "1")) if m else "original",
+                            version="premiere 2020 copy" if stem.endswith(COPY_2020) else
+                            ("synced v%s" % (m.group(1) or "1")) if m else "original",
                             modified=os.path.getmtime(p)))
     for p in load_settings().get("clips", []):           # recordings opened with "Open clip..."
         p = os.path.normpath(p)
@@ -153,7 +156,7 @@ def project_info(path):
     cur = pick(seqs, cfg)
     from clip import is_clip
     return dict(path=path, outdir=outdir, shorts_dir=base_of(path) + "_shorts", premiere_dir=base_of(path) + "_premiere", config=cfg,
-                sequence=cur.name, clip=is_clip(path),
+                sequence=cur.name, clip=is_clip(path), premiere=premiere_info(path),
                 kind=config.kind(cfg), speech=config.speech_on(cfg), reactions=config.reactions_on(cfg),
                 kinds=[dict(id=k, label=v["label"], about=v["about"]) for k, v in config.KINDS.items()],
                 sequences=[dict(name=s.name, captions=len(s.captions), video=len(s.video), audio=len(s.audio),
@@ -821,7 +824,58 @@ def premiere_captions(path, style="premiere"):
 
 def premiere_view():
     import premiere_auto
-    return dict(PREMIERE, lines=list(PREMIERE["lines"]), installed=bool(premiere_auto.exe()))
+    st = premiere_auto.status()
+    return dict(PREMIERE, lines=list(PREMIERE["lines"]), installed=st["installed"], speech=st["speech"], year=st["year"])
+
+
+# "Make a Premiere 2020 copy" (premiere2020.py): one at a time, shown on every step of that project
+COPY2020 = dict(running=False, path=None, lines=[], copy=None, error=None, stop=False)
+
+
+def premiere2020_copy(path):
+    """Start making the Premiere 2020 copy of this project. Returns an error string or None."""
+    import premiere2020
+    import premiere_auto
+    with LOCK:
+        if COPY2020["running"]:
+            return "A Premiere 2020 copy is already being made - wait for it."
+        COPY2020.update(running=True, path=path, lines=[], copy=None, error=None, stop=False)
+
+    def work():
+        try:
+            COPY2020["copy"] = premiere2020.make_copy(
+                path, say=lambda text: COPY2020["lines"].append(time.strftime("%H:%M:%S ") + text),
+                stopped=lambda: COPY2020["stop"])
+        except premiere_auto.Stopped:
+            COPY2020["error"] = "Stopped."
+        except (premiere_auto.Problem, ValueError) as e:
+            COPY2020["error"] = str(e)
+        except Exception as e:                           # noqa: BLE001 - shown in the app, kept for Copy log
+            note_error("Premiere 2020 copy")
+            COPY2020["error"] = str(e)
+        finally:
+            COPY2020["running"] = False
+    threading.Thread(target=work, daemon=True).start()
+    return None
+
+
+def premiere2020_view():
+    return dict(COPY2020, lines=list(COPY2020["lines"]))
+
+
+def premiere_info(path):
+    """For the project page: which Premiere the toolkit uses, and whether this project opens in it."""
+    import premiere2020
+    import premiere_auto
+    from clip import is_clip
+    st = premiere_auto.status()
+    if is_clip(path):
+        return dict(st, clip=True)
+    fmt = premiere2020.project_format(path)
+    cp = premiere2020.copy_path(path)
+    return dict(st, clip=False, format=fmt, opens_in_2020=fmt is not None and fmt <= premiere2020.FORMAT_2020,
+                is_copy=premiere2020.is_copy(path), copy=cp if os.path.exists(cp) else None,
+                copy_name=os.path.basename(cp), year_2020=any(i["year"] == 2020 for i in st["installs"]))
 
 
 # step 6's "Send to Premiere": after the files are written, Premiere makes "<name> - Shorts.prproj"
@@ -911,7 +965,7 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 self.send_json({"error": "This device isn't paired - open the toolkit's address again to pair."}, 401)
             return False
-        if path in PC_ONLY or path.startswith("/api/remote") or path.startswith("/api/bridge"):
+        if path in PC_ONLY or path.startswith("/api/remote") or path.startswith("/api/bridge") or path.startswith("/api/premiere"):
             self.send_json({"error": "That only works on the PC itself."}, 403)
             return False
         return True
@@ -947,6 +1001,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(premiere_view())
             if u.path == "/api/bridge/shorts":
                 return self.send_json(dict(SHORTS_PRJ, lines=list(SHORTS_PRJ["lines"])))
+            if u.path == "/api/premiere2020":
+                return self.send_json(premiere2020_view())
             if u.path == "/api/diag":
                 return self.send_json({"text": diagnostics()})
             if u.path == "/api/state":
@@ -1316,7 +1372,12 @@ class Handler(BaseHTTPRequestHandler):
                 bridge.report(b.get("kind", "uxp"), b)
                 return self.send_json({"ok": True})
             if u.path == "/api/bridge/start":
-                err = bridge_start(b["path"], b.get("engine", "adobe"), b.get("style", "premiere"))
+                engine = b.get("engine", "adobe")
+                if engine == "adobe":
+                    import premiere_auto
+                    if premiere_auto.exe() and not premiere_auto.can_transcribe():
+                        engine = "whisper"           # Premiere 2020 has no Speech to Text: the toolkit listens instead
+                err = bridge_start(b["path"], engine, b.get("style", "premiere"))
                 return self.send_json({"error": err} if err else {"ok": True}, 409 if err else 200)
             if u.path == "/api/bridge/script":
                 import bridge
@@ -1346,6 +1407,22 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/bridge/auto/stop":
                 PREMIERE["stop"] = True
                 return self.send_json({"ok": True})
+            if u.path == "/api/premiere2020/copy":
+                err = premiere2020_copy(b["path"])
+                return self.send_json({"error": err} if err else premiere2020_view(), 409 if err else 200)
+            if u.path == "/api/premiere2020/stop":
+                COPY2020["stop"] = True
+                return self.send_json({"ok": True})
+            if u.path == "/api/premiere/choose":            # which Premiere the toolkit uses: a year, or "" = the newest
+                s = load_settings()
+                y = str(b.get("year") or "")
+                if y:
+                    s["premiere"] = int(y)
+                else:
+                    s.pop("premiere", None)
+                save_settings(s)
+                import premiere_auto
+                return self.send_json(premiere_auto.status())
             if u.path == "/api/bridge/apply-look":         # the selected animated caption's look -> its whole timeline
                 import bridge
                 p = bridge.panel("cep")

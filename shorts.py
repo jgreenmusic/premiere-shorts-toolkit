@@ -22,9 +22,9 @@ import sys
 from statistics import median
 
 import captions as cap
-from prproj import TICKS, Project
+from prproj import TICKS, Project, base_stem
 
-__version__ = "0.37.0"
+__version__ = "0.38.0"
 
 # What counts as "off". Seconds.
 START_TOL = 0.5       # caption appears this much before/after the first word.
@@ -68,7 +68,7 @@ def open_sequence(args):
                  % ", ".join(repr(s.name) for s in seqs))
     stem = os.path.splitext(args.project)[0]
     # a synced copy shares the original's cache/report folder (same audio)
-    base = re.sub(r"_captions-synced(-v\d+)?$", "", stem)
+    base = base_stem(args.project)                 # ...and so does a Premiere 2020 copy
     outdir = base + "_captions"
     os.makedirs(outdir, exist_ok=True)
     return proj, seqs[0], stem, base, outdir
@@ -469,7 +469,11 @@ def cmd_to_premiere(args):
     import style
     ctx = load_ctx(args)
     plan = scream_plan(ctx, args)
-    record = [] if (ctx.cfg.get("premiere") or {}).get("animated") or args.one_timeline else None
+    import premiere_auto
+    old = premiere_auto.is_2020()                # the animated caption template needs Premiere 2026: 2020 gets the drawn layer
+    if old:
+        print("  Premiere 2020: captions come as the drawn caption layer (the animated template needs Premiere 2026).")
+    record = [] if ((ctx.cfg.get("premiere") or {}).get("animated") and not old) or args.one_timeline else None
     events = style.build(ctx, plan, record)
     items = ctx.cfg["shorts"]
     if args.index is not None:
@@ -482,7 +486,7 @@ def cmd_to_premiere(args):
     if not ctx.cfg.get("sequence") and not args.out:
         # importing adds timelines to this project; keep the toolkit reading the main one
         config.update(ctx.outdir, {"sequence": ctx.seq.name})
-    if record is not None:
+    if record is not None and not old:
         import ae_template
         if ae_template.install_fonts():
             print("  New caption fonts were installed: restart Premiere if it is open, or it won't draw them.")
@@ -493,6 +497,47 @@ def cmd_to_premiere(args):
     path = premiere_export.export(ctx, events, jobs, out=args.out, record=record)
     print("\nDone. In Premiere: File > Import > %s" % path)
     print("Each Short is a timeline in the bin \"Shorts Toolkit - %s\"." % os.path.basename(ctx.base))
+
+
+def cmd_to_2020(args):
+    """Copies of projects from a newer Premiere that Premiere Pro 2020 can open (premiere2020.py)."""
+    import premiere2020
+    import premiere_auto
+    projects = [args.project] if args.project else []
+    if args.all:
+        import app
+        projects += [p["path"] for p in app.list_projects()
+                     if not p.get("clip") and not premiere2020.is_copy(p["path"]) and not premiere2020.opens_in_2020(p["path"])]
+    if not projects:
+        sys.exit("Name a project, or use --all.")
+    if args.files_only:
+        for p in projects:
+            listing, summary = premiere2020.export(p)
+            print("%s\n  %s\n  files: %s" % (p, "\n  ".join(summary), listing))
+        return
+    import threading
+    import app
+    srv = None
+    for port in app.BRIDGE_PORTS:                # the Captions panel in Premiere talks to this
+        try:
+            srv = app.make_server(port)
+            break
+        except OSError:
+            continue
+    if not srv:
+        sys.exit("Every port the Premiere panel looks at is taken - close the toolkit window or use the button in it.")
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    failed = []
+    for n, p in enumerate(projects, 1):
+        print("[%d/%d] %s" % (n, len(projects), p))
+        try:
+            print("  -> " + premiere2020.make_copy(p, say=lambda t: print("  " + t)))
+        except (premiere_auto.Problem, ValueError) as e:
+            print("  NOT MADE: %s" % e)
+            failed.append(p)
+    srv.shutdown()
+    if failed:
+        sys.exit("\n%d project(s) not copied." % len(failed))
 
 
 def cmd_moments(args):
@@ -1062,6 +1107,12 @@ def main():
     m.add_argument("--out", help="folder for the files (default: <project>_premiere)")
     m.add_argument("--loud", type=float, help="scream threshold (project setting if omitted)")
     m.set_defaults(func=cmd_to_premiere)
+
+    m = sub.add_parser("to-2020", help="make '<name> (Premiere 2020).prproj': a copy Premiere Pro 2020 opens (timelines, clips, markers, captions)")
+    m.add_argument("project", nargs="?", help="a project saved by a newer Premiere")
+    m.add_argument("--all", action="store_true", help="every project in the toolkit's folders that Premiere 2020 can't open")
+    m.add_argument("--files-only", action="store_true", help="only write the XML + .srt files (no Premiere needed); import them by hand")
+    m.set_defaults(func=cmd_to_2020)
 
     t = sub.add_parser("shorts", help="list / add Shorts, or import them from sequence markers")
     common(t, words=False)

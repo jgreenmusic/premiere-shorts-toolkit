@@ -13,7 +13,7 @@
     var p = app.project;
     if (!p || !p.path) return "Save the project first.";
 
-    var base = String(p.path).replace(/\.prproj$/i, "").replace(/_captions-synced(-v\d+)?$/, "");
+    var base = String(p.path).replace(/\.prproj$/i, "").replace(/ \(Premiere 2020\)$/, "").replace(/_captions-synced(-v\d+)?$/, "");
     var list = new File(base + "_premiere/import.txt");
     if (!list.exists) return "Nothing to import yet: send Shorts to Premiere from the toolkit first (" + list.fsName + " is missing).";
 
