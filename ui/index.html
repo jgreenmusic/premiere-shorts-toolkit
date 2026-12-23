@@ -76,6 +76,11 @@ main { overflow-y: auto; padding: 18px 24px 120px; }
 .caprow.miss input:focus { color: var(--text); }
 .caprow.sel { background: var(--accent-soft); border-radius: 8px; padding: 3px 4px; }
 .captime { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; font-size: 13.5px; color: var(--muted); padding: 4px 0 2px 64px; }
+.ownstyle { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-start; padding: 8px 0 4px; }
+.ownstyle input[type=color] { width: 44px; height: 32px; }
+.handrow textarea { font: inherit; font-size: 16px; padding: 7px 10px; border: 1px solid var(--border); border-radius: 9px; background: var(--bg); color: inherit; resize: vertical; }
+.handrow { padding: 10px 0; border-bottom: 1px solid var(--border); }
+.viewer { overflow: hidden; }
 .captime b { color: var(--text); font-variant-numeric: tabular-nums; }
 .capdur { min-width: 46px; font-variant-numeric: tabular-nums; color: var(--muted); }
 .capdur.mine { color: var(--accent); border-color: var(--accent); }
@@ -919,9 +924,10 @@ function panel() {
     </div>
     ${r ? `<video controls playsinline src="${media(r.path)}#t=0.01" style="margin-top:12px;max-height:340px;width:auto;max-width:100%"></video>
       <button class="btn link" data-folder="${esc(r.path)}">Show file</button>` : ""}
+    <div id="handEdit" style="margin-top:14px"></div>
     <div id="sfxEdit" style="margin-top:14px"></div>
     <div id="capEdit" style="margin-top:16px${holdH ? `;min-height:${holdH}px` : ""}"><p class="hint">Loading captions…</p></div>`;
-  clearTimeout(T.capTimer); T.capTimer = setTimeout(() => { loadCapEdit(s); loadSfxEdit(s); }, 250);   // dragging redraws this panel constantly
+  clearTimeout(T.capTimer); T.capTimer = setTimeout(() => { loadCapEdit(s); loadSfxEdit(s); loadHandEdit(s); }, 250);   // dragging redraws this panel constantly
   const upd = (patch) => { const list = structuredClone(shortsList()); Object.assign(list[i], patch); if (list[i].end <= list[i].start) return toast("End must be after start"); saveShorts(list); };
   $("#spName").onchange = e => upd({ name: e.target.value.trim() || s.name });
   $("#spS").onchange = e => { const v = parseTc(e.target.value); isNaN(v) ? toast("Use a time like 6:18") : upd({ start: v }); };
@@ -977,15 +983,16 @@ async function loadCapEdit(s) {
   }
   const C = S.info.config, adds = C.caption_adds || [];
   const rows = [...caps.map((c, k) => ({ kind: "cap", c, k, t: st(c) })), ...miss.map((m, k) => ({ kind: "miss", m, k, t: m.start }))].sort((a, b) => a.t - b.t);
-  const n = caps.filter(c => c.hidden || c.text !== c.orig || c.new_start != null || c.new_end != null || c.added).length;
+  const n = caps.filter(c => c.hidden || c.text !== c.orig || c.new_start != null || c.new_end != null || c.added || Object.keys(clean(c.look)).length).length;
   const timing = c => {
     if (S.capSel !== c.key || c.hidden) return "";
     const nb = (w, d, l) => `<button class="btn sm" data-nudge="${esc(c.key)}" data-w="${w}" data-d="${d}">${l}</button>`;
     return `<div class="captime"><span>Starts <b>${tc(st(c))}</b></span>${nb("start", -0.1, "−0.1")}${nb("start", 0.1, "+0.1")}<button class="btn sm" data-tohere="${esc(c.key)}" data-w="start" title="Start where the player is">◆ here</button>
-      <span style="flex-basis:100%;height:0"></span><span>Ends&nbsp; <b>${tc(en(c))}</b></span>${nb("end", -0.5, "−½")}${nb("end", -0.1, "−0.1")}${nb("end", 0.1, "+0.1")}${nb("end", 0.5, "+½")}<button class="btn sm" data-tohere="${esc(c.key)}" data-w="end" title="End where the player is">◆ here</button></div>`;
+      <span style="flex-basis:100%;height:0"></span><span>Ends&nbsp; <b>${tc(en(c))}</b></span>${nb("end", -0.5, "−½")}${nb("end", -0.1, "−0.1")}${nb("end", 0.1, "+0.1")}${nb("end", 0.5, "+½")}<button class="btn sm" data-tohere="${esc(c.key)}" data-w="end" title="End where the player is">◆ here</button>
+      <span style="flex-basis:100%;height:0"></span><button class="btn sm" data-cstyle="${esc(c.key)}">${Object.keys(clean(c.look)).length ? "Style (its own)" : "Style"}</button></div>${S.capStyle === c.key ? `<div style="padding-left:64px" data-cstylebox="1">${styleRow("c", c.look, false)}</div>` : ""}`;
   };
   const capRow = (c, k) => {
-    const changed = c.text !== c.orig || c.new_start != null || c.new_end != null;
+    const changed = c.text !== c.orig || c.new_start != null || c.new_end != null || !!Object.keys(clean(c.look)).length;
     return `<div class="caprow${c.hidden ? " off" : ""}${S.capSel === c.key ? " sel" : ""}" data-key="${esc(c.key)}" data-t="${st(c)}" data-e="${en(c)}">
       <div style="display:flex;gap:6px;align-items:center">
         <button class="btn link sm" data-cseek="${k}" style="min-width:58px;font-variant-numeric:tabular-nums" title="Hear it">${tc(st(c))}</button>
@@ -1067,7 +1074,7 @@ async function loadCapEdit(s) {
     const c = caps[k];
     if (!v) return save(k, { hide: true }, "Caption taken out — ↺ brings it back");
     if (c.added) return save(k, { text: v });
-    if (v === c.orig && c.new_start == null && c.new_end == null) return save(k, null);
+    if (v === c.orig && c.new_start == null && c.new_end == null && !c.look) return save(k, null);
     return save(k, { text: v === c.orig ? null : v, hide: false });
   };
   T.capData = { box, s, caps, st, en, setText, i: si };              // for clicking the caption on the video
@@ -1100,7 +1107,7 @@ async function loadCapEdit(s) {
         if (v === c.text) return;
         nch++;
         if (c.added) { if (v) list[addIdx(c)] = { ...list[addIdx(c)], text: v }; else drop.push(addIdx(c)); return; }
-        edits[c.key] = !v ? { hide: true } : v === c.orig && c.new_start == null && c.new_end == null ? null : { text: v === c.orig ? null : v, hide: false };
+        edits[c.key] = !v ? { hide: true } : v === c.orig && c.new_start == null && c.new_end == null && !c.look ? null : { text: v === c.orig ? null : v, hide: false };
       });
       drop.sort((a, b) => b - a).forEach(i => list.splice(i, 1));
       patchCfg({ caption_edits: edits, caption_adds: list }, `Saved ${nch} change${nch === 1 ? "" : "s"}`);
@@ -1119,7 +1126,7 @@ async function loadCapEdit(s) {
   const showTiming = (c, row) => {                           // this line's timing controls, under it
     if (S.capSel === c.key && row.querySelector(".captime")) return;
     S.capSel = c.key;
-    $$("#capRows .caprow.sel").forEach(x => { x.classList.remove("sel"); const t = x.querySelector(".captime"); if (t) t.remove(); });
+    $$("#capRows .caprow.sel").forEach(x => { x.classList.remove("sel"); const t = x.querySelector(".captime"), y = x.querySelector("[data-cstylebox]"); if (t) t.remove(); if (y) y.remove(); });
     row.classList.add("sel"); row.insertAdjacentHTML("beforeend", timing(c)); wireTiming();
   };
   $$("[data-ctime]").forEach(b => b.onclick = () => showTiming(caps[+b.dataset.ctime], b.closest(".caprow")));
@@ -1160,6 +1167,9 @@ async function loadCapEdit(s) {
     };
     $$("[data-nudge]").forEach(b => b.onclick = () => { const c = caps.find(x => x.key === b.dataset.nudge); setTime(c.key, b.dataset.w, (b.dataset.w === "start" ? st(c) : en(c)) + +b.dataset.d); });
     $$("[data-tohere]").forEach(b => b.onclick = () => setTime(b.dataset.tohere, b.dataset.w, T.play));
+    $$("[data-cstyle]").forEach(b => b.onclick = async () => { S.capStyle = S.capStyle === b.dataset.cstyle ? null : b.dataset.cstyle; await lookOptions(); loadCapEdit(s); });
+    const own = caps.findIndex(x => x.key === S.capStyle);
+    if (own >= 0) wireStyleRow(box, "c", caps[own].look, look => save(own, { look }));
   }
   wireTiming();
   capOverlay();
@@ -1247,7 +1257,7 @@ function jumpMarker(dir) {
   const t = dir > 0 ? ms.find(x => x > T.play + 0.05) : [...ms].reverse().find(x => x < T.play - 0.05);
   if (t !== undefined) seek(t);
 }
-function tick() { const el = $("#pTime"); if (el) el.textContent = tc(T.play); draw(); markCapRow(); }
+function tick() { const el = $("#pTime"); if (el) el.textContent = tc(T.play); draw(); markCapRow(); handLive(); }
 
 // ---- canvases
 function fitCanvas(c) {
@@ -1989,6 +1999,189 @@ function viewLaughs() {
   });
 }
 
+// ---- by hand: whose look the Look step is changing, one caption's own style, zooms and texts.
+// Nothing here is chosen for you: it only does what you set.
+const LOOK_NEW = { anim_out: "fade", anim_ms: 170, x: 50, tilt: 0, loud_scale: 112, loud_caps: true, scream_tilt: true };
+const LAYOUT_NEW = { blur_trim: .25, x: 50, y: 50, bg: "blur", bg_col: "000000", bright: 0, contrast: 1, sat: 1 };
+const ANIMS = [["pop", "Pop"], ["bounce", "Bounce"], ["slam", "Slam (big to normal)"], ["grow", "Grow from nothing"], ["slide_up", "Slide up"], ["drop", "Drop in from above"],
+  ["slide_left", "Slide in from the right"], ["slide_right", "Slide in from the left"], ["swing", "Swing"], ["shake", "Shake"], ["words", "Word by word, as said"], ["fade", "Fade"], ["none", "No animation"]];
+const ANIMS_OUT = [["fade", "Fade"], ["shrink", "Shrink away"], ["grow", "Grow and fade"], ["drop", "Tip over and fall"], ["none", "Cut"]];
+const clean = o => Object.fromEntries(Object.entries(o || {}).filter(([, v]) => v != null));
+const lookShort = () => S.lookFor == null ? null : shortsList().find(x => x.name === S.lookFor) || null;
+const lookNow = () => ({ ...LOOK_NEW, ...S.info.config.look, ...clean((lookShort() || {}).look) });
+const layoutNow = () => ({ ...LAYOUT_NEW, ...S.info.config.layout, ...clean((lookShort() || {}).layout) });
+async function patchShort(name, change) {                // change(copy of the Short), saved; Ctrl+Z in step 3 undoes it
+  const list = structuredClone(shortsList()), x = list.find(y => y.name === name);
+  if (!x) return;
+  T.undo.push(structuredClone(shortsList())); if (T.undo.length > 50) T.undo.shift();
+  change(x); x.worked = nowS();
+  S.info.config = await api("/api/config", { path: S.current, patch: { shorts: list } });
+}
+async function saveLook(patch, rerender = true) {        // patch: {look} and/or {layout}, to the project or the chosen Short
+  const s = lookShort();
+  if (!s) return saveCfg(patch, rerender);
+  await patchShort(s.name, x => { for (const k of ["look", "layout"]) if (patch[k]) x[k] = { ...(x[k] || {}), ...patch[k] }; });
+  if (rerender) render();
+}
+function scopeCard() {
+  const s = lookShort(), list = shortsList(), own = s && (s.look || s.layout), C = S.info.config;
+  const mine = !C.look.loud_lines && (C.screams || {}).only_mine && (C.laughs || {}).only_mine;
+  return `<div class="card">
+    <div class="card-head"><div class="grow"><h3>What are you changing?</h3><p>${s ? `Only <b>${esc(s.name)}</b>. ${own ? "It has settings of its own; everything else follows the project." : "It follows the project until you change something here."}`
+      : "The look every Short uses. Pick one Short to make it different."}</p></div>${own ? `<button class="btn sm" id="lkBack">Back to the project's look</button>` : ""}</div>
+    <div class="setting"><select class="text" id="lkFor"><option value="">The whole project</option>${list.map(x => `<option value="${esc(x.name)}" ${s && x.name === s.name ? "selected" : ""}>${esc(x.name)}${x.look || x.layout ? " (own look)" : ""}</option>`).join("")}</select></div>
+    ${s || !S.info.speech ? "" : `<div class="toggle-row" style="margin-top:12px"><div><b>Only what I choose</b><small>Loud lines stay the normal size and screams and laughs wait in step 4 until you switch them on. The toolkit still does the typing and the timing.</small></div><label class="switch"><input type="checkbox" id="lkMine" ${mine ? "checked" : ""}><span></span></label></div>`}
+  </div>`;
+}
+function wireScope() {
+  $("#lkFor").onchange = e => { S.lookFor = e.target.value || null; const s = lookShort(); if (s) store.set("pvAt", tc(s.start)); render(); };
+  const back = $("#lkBack"); if (back) back.onclick = async () => { await patchShort(S.lookFor, x => { delete x.look; delete x.layout; }); render(); toast("This Short follows the project's look again", true); };
+  const m = $("#lkMine"); if (m) m.onchange = async () => {
+    const v = m.checked;
+    await saveCfg({ look: { loud_lines: !v, scream_tilt: !v }, screams: { only_mine: v }, laughs: { only_mine: v } }, false);
+    if (S.info.results.screams) S.info.results.screams.stale = true;
+    render(); toast(v ? "Only what you choose is used now" : "The toolkit's own choices are back on", true);
+  };
+}
+function layoutCard() {
+  const Y = layoutNow();
+  const r = (key, label, min, max, step, fmt, help) => `<div class="setting"><label>${label} <span data-lyv="${key}">${fmt(Y[key])}</span></label><input type="range" data-ly="${key}" min="${min}" max="${max}" step="${step}" value="${Y[key]}">${help ? `<p>${help}</p>` : ""}</div>`;
+  const pc = v => Math.round(v * 100) + "%";
+  return `<div class="card">
+    <div class="card-head"><div class="grow"><h3>Picture</h3><p>How the ${isMusic() ? "picture" : "gameplay"} sits in the vertical frame.${S.info.speech ? "" : " Captions are off for this music project, so the caption settings below are not used."} Zooms at a moment are in step 3, under the Short.</p></div></div>
+    <div class="settings">
+      ${r("blur_trim", "Size", 0, 1, .05, pc, "0% = the whole picture. Higher = bigger, sides cropped.")}
+      ${r("x", "Which part shows", 0, 100, 1, v => v < 50 ? `left ${50 - v}` : v > 50 ? `right ${v - 50}` : "middle", "When the sides are cropped.")}
+      ${r("y", "Height in the frame", 0, 100, 1, v => v < 50 ? `up ${50 - v}` : v > 50 ? `down ${v - 50}` : "middle", "Room for text above or below.")}
+      <div class="setting"><label>Background</label><select class="text" data-ly="bg">${[["blur", "Blurred copy"], ["black", "Black"], ["color", "One colour"]].map(([v, l]) => `<option value="${v}" ${Y.bg === v ? "selected" : ""}>${l}</option>`).join("")}</select>
+        <label class="row" style="gap:8px;font-size:15.5px;margin-top:8px;justify-content:flex-start"><input type="color" data-ly="bg_col" value="#${Y.bg_col}"> Background colour</label></div>
+      ${r("bright", "Brightness", -.3, .3, .01, v => (v > 0 ? "+" : "") + Math.round(v * 100))}
+      ${r("contrast", "Contrast", .6, 1.6, .02, pc)}
+      ${r("sat", "Colour strength", 0, 2, .05, pc, "0% = black and white.")}
+    </div></div>`;
+}
+function wireLayout() {
+  const pc = v => Math.round(v * 100) + "%", F = { blur_trim: pc, contrast: pc, sat: pc, bright: v => (v > 0 ? "+" : "") + Math.round(v * 100),
+    x: v => v < 50 ? `left ${50 - v}` : v > 50 ? `right ${v - 50}` : "middle", y: v => v < 50 ? `up ${50 - v}` : v > 50 ? `down ${v - 50}` : "middle" };
+  $$("[data-ly]").forEach(el => {
+    const k = el.dataset.ly, val = () => el.type === "color" ? el.value.slice(1).toUpperCase() : el.type === "range" ? +el.value : el.value;
+    if (F[k]) el.oninput = () => $(`[data-lyv="${k}"]`).textContent = F[k](val());
+    el.onchange = () => saveLook({ layout: { [k]: val() } }, false);
+  });
+}
+async function addFont(file, then) {
+  try {
+    const r = await fetch(`/api/fonts/add?name=${encodeURIComponent(file.name)}`, { method: "POST", headers: { "X-Shorts-Toolkit": "1" }, body: file });
+    const j = await r.json(); if (j.error) return toast(j.error);
+    S.lookOpts = null; await lookOptions(); await then(j.name); toast(`Added ${j.name}`, true);
+  } catch (e) { toast(e.message); }
+}
+// the movement, played on the sample: close to the render, which is the one that counts
+function playSample(L) {
+  const el = $("#lkSample .lk-line"); if (!el || !el.animate) return;
+  const ms = +L.anim_ms || 170, t = `rotate(${+L.tilt || 0}deg)`, tr = x => ({ transform: `${x} ${t}` });
+  const K = { pop: [1, [tr("scale(.88)"), tr("scale(1.04)"), tr("scale(1)")]], bounce: [1.4, [tr("scale(.7)"), tr("scale(1.16)"), tr("scale(.95)"), tr("scale(1)")]],
+    slam: [1, [tr("scale(1.9)"), tr("scale(.94)"), tr("scale(1)")]], grow: [1.6, [tr("scale(.2)"), tr("scale(1)")]], slide_up: [1.3, [tr("translateY(60%)"), tr("translateY(0)")]],
+    drop: [1.3, [tr("translateY(-60%)"), tr("translateY(0)")]], slide_left: [1.4, [tr("translateX(40%)"), tr("translateX(0)")]], slide_right: [1.4, [tr("translateX(-40%)"), tr("translateX(0)")]],
+    swing: [2.4, [tr("rotate(-9deg)"), tr("rotate(6deg)"), tr("rotate(-3deg)"), tr("rotate(0)")]], shake: [2.6, [tr("rotate(5deg)"), tr("rotate(-5deg)"), tr("rotate(4deg)"), tr("rotate(-3deg)"), tr("rotate(0)")]],
+    fade: [.8, [{ opacity: 0 }, { opacity: 1 }]], words: [4, [{ clipPath: "inset(0 100% 0 0)" }, { clipPath: "inset(0 0 0 0)" }]] }[L.anim];
+  const O = { fade: [{ opacity: 1 }, { opacity: 0 }], shrink: [tr("scale(1)"), tr("scale(.05)")], grow: [{ ...tr("scale(1)"), opacity: 1 }, { ...tr("scale(1.5)"), opacity: 0 }], drop: [{ ...tr("scale(1)"), opacity: 1 }, { ...tr("rotate(24deg) scale(.5)"), opacity: 0 }] }[L.anim_out];
+  if (K) el.animate(K[1], { duration: Math.max(60, ms * K[0]), easing: "ease-out" });
+  clearTimeout(S.smpT); S.smpT = setTimeout(() => { if (O && el.isConnected) el.animate(O, { duration: Math.max(60, ms * .95) }); }, ms * (K ? K[0] : 0) + 700);
+}
+// one caption's or one text's own style. now = what it has; everything empty follows the look
+function styleRow(id, now, isText) {
+  const L = lookOfShort(), n = clean(now), O = S.lookOpts || { fonts: [] };
+  const opt = (list, v, base) => `<option value="">${esc(base)}</option>` + list.map(([k, l]) => `<option value="${esc(k)}" ${v === k ? "selected" : ""}>${esc(l)}</option>`).join("");
+  const num = (k, label, min, max, step, base) => `<label class="field">${label}<input class="text" type="number" data-own="${id}" data-k="${k}" min="${min}" max="${max}" step="${step}" value="${n[k] ?? ""}" placeholder="${base}" style="width:78px"></label>`;
+  const col = (k, label, base) => `<label class="field">${label}<input type="color" data-own="${id}" data-k="${k}" value="#${n[k] || base}"></label>`;
+  return `<div class="ownstyle">
+    <label class="field">Font<select class="text" data-own="${id}" data-k="font" style="max-width:170px">${opt(O.fonts.map(f => [f, f]), n.font, "As the look")}</select></label>
+    ${num("size", "Size", 20, 300, 2, L.size)}${col("text", "Colour", L.text)}${isText ? "" : col("highlight_col", "Spoken word", L.highlight_col)}${col("outline_col", "Outline", L.outline_col)}
+    <label class="field">Comes in<select class="text" data-own="${id}" data-k="anim" style="max-width:170px">${opt(isText ? ANIMS.map(([k, l]) => [k, k === "words" ? "Word by word" : l]) : ANIMS, n.anim, isText ? "Pop" : "As the look")}</select></label>
+    <label class="field">Goes out<select class="text" data-own="${id}" data-k="anim_out" style="max-width:150px">${opt(ANIMS_OUT, n.anim_out, isText ? "Fade" : "As the look")}</select></label>
+    ${num("anim_ms", "Speed, ms", 40, 1500, 10, L.anim_ms)}${num("position", "Height, px", 60, 1800, 10, isText ? 1420 : L.position)}${num("x", "Across, %", 0, 100, 1, 50)}${num("tilt", "Tilt, °", -45, 45, 1, 0)}
+    ${isText ? `<label class="field">Box<select class="text" data-own="${id}" data-k="box">${[["", "No box"], ["1", "Box"]].map(([k, l]) => `<option value="${k}" ${!!n.box === !!k ? "selected" : ""}>${l}</option>`).join("")}</select></label>${col("box_col", "Box colour", L.box_col || "000000")}` : ""}
+    <button class="btn sm" data-ownreset="${id}" style="align-self:flex-end">Clear style</button></div>`;
+}
+const lookOfShort = () => { const s = T.sel && T.sel.kind === "short" ? shortsList()[T.sel.i] : null; return { ...LOOK_NEW, ...S.info.config.look, ...clean((s || {}).look) }; };
+function wireStyleRow(box, id, now, save) {
+  box.querySelectorAll(`[data-own="${id}"]`).forEach(el => {
+    el.onkeydown = e => e.stopPropagation();
+    el.onchange = () => {
+      const k = el.dataset.k, v = el.type === "color" ? el.value.slice(1).toUpperCase() : k === "box" ? (el.value ? true : null) : el.value === "" ? null : el.type === "number" ? +el.value : el.value;
+      if (el.type === "number" && v != null && (v < +el.min || v > +el.max)) return toast(`Between ${el.min} and ${el.max}`);
+      save({ ...(now || {}), [k]: v });
+    };
+  });
+  const r = box.querySelector(`[data-ownreset="${id}"]`); if (r) r.onclick = () => save(null);
+}
+// ---- step 3, under a Short: zooms and texts, placed by you
+const EASE = [[0, "Hard cut"], [.12, "Quick"], [.3, "Smooth"], [1, "Slow"]];
+async function loadHandEdit(s) {
+  const box = $("#handEdit"); if (!box) return;
+  await lookOptions();
+  const x = shortsList().find(y => y.name === s.name); if (!x || $("#handEdit") !== box) return;
+  const mv = x.moves || [], tx = x.texts || [];
+  const pv = (S.info.results.previews || []).find(p => p.short === x.name);
+  const time = (kind, i, w, v) => `<input class="text time" data-ht="${kind},${i},${w}" value="${tc(v)}" title="${w === "start" ? "Starts" : "Ends"}">`;
+  const acts = (kind, i, o) => `<button class="btn sm" data-hgo2="${o.start}" title="Go to this moment">Go</button><button class="btn sm danger" data-hrm="${kind},${i}" title="Remove">✕</button>`;
+  box.innerHTML = `<details ${store.get("handOpen", true) ? "open" : ""} id="handBox"><summary style="cursor:pointer;font-weight:650">Zooms and text · ${mv.length} zoom${mv.length === 1 ? "" : "s"}, ${tx.length} text${tx.length === 1 ? "" : "s"}</summary>
+    ${mv.map((m, i) => `<div class="handrow"><div class="row" style="gap:6px"><b>Zoom</b>${time("moves", i, "start", m.start)}${time("moves", i, "end", m.end)}<span style="flex:1"></span>${acts("moves", i, m)}</div>
+      <div class="row" style="gap:8px;margin-top:6px"><input type="range" data-hz="${i}" min="1.1" max="4" step="0.05" value="${m.zoom}" style="flex:1;min-width:90px"><span data-hzv="${i}" style="min-width:42px">${(+m.zoom).toFixed(2)}×</span>
+      <select class="text" data-he="${i}" style="width:auto" title="How it moves in and out">${EASE.map(([v, l]) => `<option value="${v}" ${Math.abs(v - m.ease) < .01 ? "selected" : ""}>${l}</option>`).join("")}</select>
+      <button class="btn sm" data-hp="${i}" title="Then click the spot on the video">Aim (${Math.round(m.x)}, ${Math.round(m.y)})</button></div></div>`).join("")}
+    ${tx.map((t, i) => `<div class="handrow"><div class="row" style="gap:6px"><b>Text</b>${time("texts", i, "start", t.start)}${time("texts", i, "end", t.end)}<span style="flex:1"></span>${acts("texts", i, t)}</div>
+      <textarea class="text" data-htx="${i}" rows="2" style="width:100%;margin-top:6px" placeholder="Type the text">${esc(t.text)}</textarea>
+      <details ${S.txOpen === x.name + i ? "open" : ""} data-hts="${i}"><summary class="hint" style="cursor:pointer">Style and movement</summary>${styleRow("t" + i, t.look, true)}</details></div>`).join("")}
+    <div class="row" style="gap:6px;margin-top:8px"><button class="btn sm" id="hmAdd">+ Zoom at the playhead</button><button class="btn sm" id="htAdd">+ Text at the playhead</button></div>
+    <div class="row" style="gap:6px;margin-top:8px"><button class="btn sm primary" id="hPrev" ${dis()}>Preview this Short</button><button class="btn sm" id="hLook">Change its look${x.look || x.layout ? " (own look)" : ""}</button></div>
+    ${pv ? `<video controls playsinline src="${media(S.info.outdir + "\\" + pv.file)}#t=0.01" style="margin-top:10px;max-height:380px;width:auto;max-width:100%"></video><p class="hint">Preview from ${ago(pv.when)}.</p>` : ""}</details>`;
+  const inside = () => T.play >= x.start && T.play < x.end || (toast("Put the playhead inside this Short first."), false);
+  const change = fn => patchShort(x.name, fn).then(() => { markShorts(); const y = shortsList().find(z => z.name === x.name); loadHandEdit(y); handLive(); }).catch(e => toast(e.message));
+  $("#handBox").ontoggle = e => { if (e.target.id === "handBox") store.set("handOpen", e.target.open); };
+  $("#hmAdd").onclick = () => { if (!inside()) return; const a = +T.play.toFixed(2);
+    if (mv.some(m => a >= m.start && a < m.end)) return toast("There is already a zoom here.");
+    const nx = mv.filter(m => m.start > a).sort((p, q) => p.start - q.start)[0];
+    change(y => y.moves = [...(y.moves || []), { start: a, end: +Math.min(a + 1.5, y.end, nx ? nx.start : 1e9).toFixed(2), zoom: 1.5, x: 50, y: 50, ease: .12 }].sort((p, q) => p.start - q.start)); };
+  $("#htAdd").onclick = () => { if (!inside()) return; const a = +T.play.toFixed(2); S.txOpen = x.name + tx.length; change(y => y.texts = [...(y.texts || []), { start: a, end: +Math.min(a + 2.5, y.end).toFixed(2), text: "" }]); };
+  $("#hLook").onclick = () => { S.lookFor = x.name; store.set("pvAt", tc(x.start)); S.tab = "look"; store.set("tab", "look"); render(); };
+  $("#hPrev").onclick = () => run("preview", { at: String(x.start), seconds: +(x.end - x.start).toFixed(2), index: shortsList().findIndex(z => z.name === x.name) });
+  box.querySelectorAll("[data-hgo2]").forEach(b => b.onclick = () => seek(+b.dataset.hgo2));
+  box.querySelectorAll("[data-hrm]").forEach(b => b.onclick = () => { const [k, i] = b.dataset.hrm.split(","); change(y => { y[k].splice(+i, 1); if (!y[k].length) delete y[k]; }); });
+  box.querySelectorAll("[data-ht]").forEach(el => { el.onkeydown = e => e.stopPropagation(); el.onchange = () => { const [k, i, w] = el.dataset.ht.split(","), v = parseTc(el.value), o = (x[k] || [])[+i];
+    if (isNaN(v)) return toast("Use a time like 6:18.5");
+    if ((w === "end" ? v : o.end) - (w === "start" ? v : o.start) < .1) { el.value = tc(o[w]); return toast("It needs to end after it starts"); }
+    if (k === "moves" && mv.some((m, j) => j !== +i && v > m.start && v < m.end)) { el.value = tc(o[w]); return toast("That runs into another zoom."); }
+    change(y => y[k][+i][w] = +v.toFixed(2)); }; });
+  box.querySelectorAll("[data-hz]").forEach(el => { el.oninput = () => $(`[data-hzv="${el.dataset.hz}"]`).textContent = (+el.value).toFixed(2) + "×"; el.onchange = () => change(y => y.moves[+el.dataset.hz].zoom = +el.value); });
+  box.querySelectorAll("[data-he]").forEach(el => el.onchange = () => change(y => y.moves[+el.dataset.he].ease = +el.value));
+  box.querySelectorAll("[data-hp]").forEach(b => b.onclick = () => aimZoom(p => change(y => Object.assign(y.moves[+b.dataset.hp], p)), mv[+b.dataset.hp]));
+  box.querySelectorAll("[data-htx]").forEach(el => { el.onkeydown = e => e.stopPropagation(); el.onchange = () => change(y => y.texts[+el.dataset.htx].text = el.value.trim()); });
+  box.querySelectorAll("[data-hts]").forEach(d => d.ontoggle = e => { e.stopPropagation(); if (d.open) S.txOpen = x.name + d.dataset.hts; else if (S.txOpen === x.name + d.dataset.hts) S.txOpen = null; });
+  tx.forEach((t, i) => wireStyleRow(box, "t" + i, t.look, look => change(y => { if (look) y.texts[i].look = look; else delete y.texts[i].look; })));
+}
+function aimZoom(done, m) {                               // click the video: that spot becomes the middle of the zoom
+  const v = $("#src"); if (!v || !v.videoWidth) return toast("The player has no picture yet.");
+  v.pause(); if (m && (T.play < m.start || T.play >= m.end)) seek(m.start);
+  T.aim = true; handLive(); v.style.cursor = "crosshair"; toast("Click the spot on the video to zoom in on", true);
+  v.onclick = e => {
+    const r = v.getBoundingClientRect(), k = Math.min(r.width / v.videoWidth, r.height / v.videoHeight), w = v.videoWidth * k, h = v.videoHeight * k;
+    const px = (e.clientX - r.left - (r.width - w) / 2) / w * 100, py = (e.clientY - r.top - (r.height - h) / 2) / h * 100;
+    v.onclick = null; v.style.cursor = ""; T.aim = false;
+    if (px < 0 || px > 100 || py < 0 || py > 100) return handLive();
+    done({ x: +px.toFixed(1), y: +py.toFixed(1) });
+  };
+}
+function handLive() {                                     // the player shows a zoom while it is on
+  const v = $("#src"); if (!v) return;
+  const s = T.sel && T.sel.kind === "short" ? shortsList()[T.sel.i] : null, m = !T.aim && s && (s.moves || []).find(q => T.play >= q.start && T.play < q.end);
+  v.style.transformOrigin = "0 0"; v.style.transition = m || v.style.transform ? `transform ${m ? Math.max(.01, m.ease) : .12}s` : "";
+  if (!m) { v.style.transform = ""; return; }
+  const z = +m.zoom, at = p => Math.max(0, Math.min(1 - 1 / z, p / 100 - .5 / z)) * 100;
+  v.style.transform = `scale(${z}) translate(${-at(m.x)}%, ${-at(m.y)}%)`;
+}
+
 // ---- caption look: presets, live sample, every setting
 const FONT_FACES = new Set();
 function fontFace(name) {                     // the real caption font, served by the app, for the live sample
@@ -2024,7 +2217,7 @@ function sampleHTML(L, text, k, sc) {
 const SAMPLE = "This is so good";
 function drawSample(L) {
   const el = $("#lkSample"); if (!el) return;
-  el.innerHTML = `<div class="lk-line" style="bottom:${(L.position || 560) / 1920 * 100}%">${sampleHTML(L, SAMPLE, 2, el.clientWidth / 1080 || 0.25)}</div>`;
+  el.innerHTML = `<div class="lk-line" style="bottom:${(L.position || 560) / 1920 * 100}%;transform:rotate(${+L.tilt || 0}deg);margin-left:${((L.x ?? 50) - 50) * 2}%">${sampleHTML(L, SAMPLE, 2, el.clientWidth / 1080 || 0.25)}</div>`;
 }
 async function lookOptions() {
   if (!S.lookOpts) { try { S.lookOpts = await api("/api/look-options"); } catch (e) { S.lookOpts = { fonts: ["Montserrat Black"], presets: [], mine: {} }; } }
@@ -2040,16 +2233,20 @@ function captionStyleCard(L) {
   const col = (key, label) => `<label class="row" style="gap:8px;font-size:15.5px"><input type="color" data-lk="${key}" value="#${L[key] || "000000"}"> ${label}</label>`;
   const mine = Object.entries(O.mine || {});
   return `<div class="card">
-      <div class="card-head"><div class="grow"><h3>Caption style</h3><p>Start from a preset, then change anything — the sample above the player updates as you go. Saved per project; applies to what you render from now on.</p></div></div>
+      <div class="card-head"><div class="grow"><h3>Caption style</h3><p>Start from a preset, then change anything. The sample above the player updates as you go. To style one caption by itself, open it in step 3.</p></div></div>
       <div class="preset-grid">${O.presets.map(p => tile(p.name, p.look, p.about)).join("")}${mine.map(([n, lk]) => tile(n, lk, "Your preset", true)).join("")}</div>
       <div class="row" style="gap:6px;margin:10px 0 14px"><input class="text" id="myPresetName" placeholder="Name this look" style="max-width:220px"><button class="btn sm" id="myPresetSave">Save as my preset</button><span class="hint">Your presets work in every project.</span></div>
       <div class="settings">
-        ${sel("font", "Font", O.fonts.map(f => [f, f]))}
+        <div>${sel("font", "Font", O.fonts.map(f => [f, f]))}<label class="btn sm" style="margin-top:6px;display:inline-block;cursor:pointer">Add a font…<input type="file" id="fontFile" accept=".ttf,.otf" style="display:none"></label></div>
         ${rng("size", "Text size", 40, 160, 2, " px", "76 reads well on phones; one-word styles go bigger.")}
         ${rng("position", "Height from the bottom", 250, 1100, 10, " px", "560 keeps clear of YouTube's buttons.")}
         ${sel("case", "Letters", [["as_said", "As said"], ["upper", "ALL CAPITALS"], ["lower", "all lowercase"]])}
         ${sel("words", "Words on screen at once", [[0, "The whole caption"], [1, "1 word"], [2, "2 words"], [3, "3 words"], [4, "4 words"]], "Fewer words = faster, punchier captions.")}
-        ${sel("anim", "How each line comes in", [["pop", "Pop"], ["bounce", "Bounce"], ["fade", "Fade"], ["none", "No animation"]])}
+        ${sel("anim", "How each line comes in", ANIMS)}
+        ${sel("anim_out", "How each line goes out", ANIMS_OUT)}
+        <div>${rng("anim_ms", "Speed of the movement", 60, 900, 10, " ms", "170 is quick. Higher is slower.")}<button class="btn sm" id="smpPlay">▶ Play it on the sample</button></div>
+        ${rng("x", "Left to right", 10, 90, 1, "%", "50% is the middle.")}
+        ${rng("tilt", "Tilt", -20, 20, 1, "°")}
         ${tog("highlight", "Highlight the spoken word", "The word being said stands out.")}
         ${sel("hl_mode", "Highlight style", [["color", "Colour"], ["bigger", "Colour + bigger"], ["box", "Coloured box behind the word"], ["fill", "Karaoke (words stay lit once said)"]])}
         ${rng("outline", "Outline", 0, 16, 1, " px")}
@@ -2057,15 +2254,20 @@ function captionStyleCard(L) {
         ${rng("spacing", "Letter spacing", 0, 10, 1, " px")}
         ${tog("box", "Background box", "A box behind each line (replaces the outline). Easy to read over busy gameplay.")}
         ${rng("box_opacity", "Box opacity", 0.2, 1, 0.05, "", "")}
-        ${tog("loud_lines", "Bigger loud lines", "Shouted lines pop bigger, in capitals.")}
+        ${tog("loud_lines", "Bigger loud lines", "Shouted lines pop bigger.")}
+        ${rng("loud_scale", "Loud line size", 100, 170, 2, "%")}
+        ${tog("loud_caps", "Loud lines in capitals", "Off = loud lines keep the letters you chose above.")}
+        ${tog("scream_tilt", "Screams wobble", "Each letter step tilts a little at random.")}
         <div class="setting"><label>Punctuation</label>${punctSelect("lkPunct", L.punct)}<p>What the captions show. Words keep their timing; apostrophes (don't), hyphens (co-op) and numbers (2.5) always stay.</p></div>
       </div>
       <div class="row" style="margin-top:16px;gap:16px;flex-wrap:wrap">${col("text", "Text")}${col("highlight_col", "Highlight")}${col("hl_text", "Text in highlight box")}${col("outline_col", "Outline")}${col("box_col", "Box")}${col("loud_col", "Loud lines")}${col("scream_col", "Screams")}${col("laugh_col", "Laughs")}</div>
     </div>`;
 }
 function wireCaptionStyle() {
-  const L = { ...S.info.config.look };
+  const L = lookNow();
   drawSample(L);
+  $("#smpPlay").onclick = () => playSample(L);
+  $("#fontFile").onchange = e => { const f = e.target.files[0]; if (f) addFont(f, name => saveLook({ look: { font: name, preset_name: "Custom" } })); };
   const val = el => el.type === "checkbox" ? el.checked : el.type === "color" ? el.value.slice(1).toUpperCase()
     : el.type === "range" || ["words"].includes(el.dataset.lk) ? +el.value : el.value;
   $$("[data-lk]").forEach(el => {
@@ -2078,16 +2280,17 @@ function wireCaptionStyle() {
     el.onchange = () => {
       L[key] = val(el); L.preset_name = "Custom"; drawSample(L);
       $$(".preset-tile.on").forEach(t => t.classList.remove("on"));
-      saveCfg({ look: { [key]: L[key], preset_name: "Custom" } }, false);
+      saveLook({ look: { [key]: L[key], preset_name: "Custom" } }, false);
+      if (["anim", "anim_out", "anim_ms"].includes(key)) playSample(L);
     };
   });
-  $("#lkPunct").onchange = e => saveCfg({ look: { punct: e.target.value } }, false);
+  $("#lkPunct").onchange = e => saveLook({ look: { punct: e.target.value } }, false);
   const O = S.lookOpts || { presets: [], mine: {} };
   $$("[data-preset]").forEach(t => t.onclick = e => {
     if (e.target.closest("[data-pdel]")) return;
     const name = t.dataset.preset;
     const look = t.dataset.mine ? { ...(O.presets[0] || {}).look, ...O.mine[name], preset_name: name } : (O.presets.find(p => p.name === name) || {}).look;
-    if (look) saveCfg({ look }).then(() => toast(`“${name}” applied — render a preview to see it moving`, true));
+    if (look) saveLook({ look }).then(() => toast(`“${name}” applied — render a preview to see it moving`, true));
   });
   $$("[data-pdel]").forEach(b => b.onclick = async () => {
     try { S.lookOpts.mine = (await api("/api/look-presets", { name: b.dataset.pdel, delete: true })).mine; } catch (e) { return toast(e.message); }
@@ -2096,8 +2299,8 @@ function wireCaptionStyle() {
   $("#myPresetSave").onclick = async () => {
     const name = $("#myPresetName").value.trim();
     if (!name) return toast("Type a name for this look first");
-    try { S.lookOpts.mine = (await api("/api/look-presets", { name, look: S.info.config.look })).mine; } catch (e) { return toast(e.message); }
-    await saveCfg({ look: { preset_name: name } }, false);
+    try { S.lookOpts.mine = (await api("/api/look-presets", { name, look: lookNow() })).mine; } catch (e) { return toast(e.message); }
+    await saveLook({ look: { preset_name: name } }, false);
     render(); toast(`Saved “${name}”`, true);
   };
 }
@@ -2169,26 +2372,20 @@ function wireSpeakers() {
 // ---- Look
 function viewLook() {
   if (!S.lookOpts) lookOptions().then(() => { if (S.tab === "look") render(); });
-  const I = S.info, L = I.config.look, Y = I.config.layout, pv = I.results.previews || [];
+  const I = S.info, L = lookNow(), one = lookShort(), pv = I.results.previews || [];
   const cur = pv.find(p => p.file === S.pvFile) || pv[0];
   const BL = { on: false, level: "strong", look: "grawlix", sound: "beep", extra: "", effects: ["fx:quack"], fit: "whole", volume: 0.5, ...(I.config.bleep || {}) };
   if (!S.snd) loadSounds().then(() => { if (S.tab === "look") render(); });
-  const first = I.config.shorts[S.sel] || I.config.shorts[0];
-  const sl = (id, label, val, min, max, step, fmt, help) => `<div class="setting"><label>${label} <span id="${id}V">${fmt(val)}</span></label>
-    <input type="range" id="${id}" min="${min}" max="${max}" step="${step}" value="${val}"><p>${help}</p></div>`;
+  const first = one || I.config.shorts[S.sel] || I.config.shorts[0];
   const tg = (id, label, val, help) => `<div class="toggle-row"><div><b>${label}</b><small>${help}</small></div><label class="switch"><input type="checkbox" id="${id}" ${val ? "checked" : ""}><span></span></label></div>`;
   const col = (id, label, val) => `<label class="row" style="gap:8px;font-size:15.5px"><input type="color" id="${id}" value="#${val}"> ${label}</label>`;
   $("#view").innerHTML = `
   <div class="split"><div>
-    <div class="card">
-      <div class="card-head"><div class="grow"><h3>Layout</h3><p>How the ${isMusic() ? "picture" : "gameplay"} sits in the vertical frame.${I.speech ? "" : " Captions are off for this music project, so the caption settings below are not used."}</p></div></div>
-      <div class="settings">
-        ${sl("trim", isMusic() ? "Picture size" : "Gameplay size", Y.blur_trim, 0, 1, 0.05, v => Math.round(v * 100) + "%", "0% = the whole picture with tall blur bands. Higher = bigger picture, smaller bands, sides cropped.")}
-      </div>
-    </div>
+    ${scopeCard()}
+    ${layoutCard()}
     ${captionStyleCard(L)}
-    ${I.speech ? speakerCard() : ""}
-    <div class="card">
+    ${I.speech && !one ? speakerCard() : ""}
+    <div class="card" ${one ? `style="display:none"` : ""}>
       <div class="card-head"><div class="grow"><h3>Censor (bleep)</h3><p>Off unless you turn it on. Curse words become <b>#$@&amp;%!</b> in the captions and a beep or a funny sound in the audio. Saved per project.</p></div></div>
       <div class="settings">
         ${tg("blOn", "Bleep curse words", BL.on, "Early-2000s reality TV style. Off = captions and sound exactly as said.")}
@@ -2200,7 +2397,7 @@ function viewLook() {
       ${BL.on && BL.sound === "effect" ? censorSounds(BL) : ""}
     </div>
     <div class="card">
-      <div class="card-head"><div class="grow"><h3>Preview</h3><p>Renders a few seconds with the current look.</p></div></div>
+      <div class="card-head"><div class="grow"><h3>Preview</h3><p>Renders a few seconds with ${one ? "this Short's look, zooms and texts" : "the current look"}.</p></div></div>
       <div class="row">
         <label class="field">From<input class="text time" id="pvAt" value="${esc(store.get("pvAt", first ? tc(first.start) : "6:18"))}"></label>
         <label class="field">Seconds<input class="text time" id="pvS" value="${store.get("pvS", 10)}" style="width:70px"></label>
@@ -2215,8 +2412,7 @@ function viewLook() {
     <p class="hint">The last ${pv.length > 1 ? pv.length + " previews are" : "preview is"} kept to compare. Older ones are deleted after a day; the newest stays until you render another.</p>`
     : `<div class="video-empty">Render a preview to see the look</div>`}</div>
   </div>`;
-  const hook = (id, fmt, patch) => { const el = $("#" + id); el.oninput = () => $("#" + id + "V").textContent = fmt(+el.value); el.onchange = () => saveCfg(patch(+el.value), false); };
-  hook("trim", v => Math.round(v * 100) + "%", v => ({ layout: { blur_trim: v } }));
+  wireScope(); wireLayout();
   $("#blOn").onchange = e => saveCfg({ bleep: { on: e.target.checked } });          // re-render: enables the options
   for (const [id, key] of [["blLevel", "level"], ["blLook", "look"], ["blExtra", "extra"]])
     $("#" + id).onchange = e => saveCfg({ bleep: { [key]: e.target.value } }, false);
@@ -2225,7 +2421,7 @@ function viewLook() {
     $("#blVol").onchange = e => saveCfg({ bleep: { volume: +e.target.value } }, false); }
   wirePickers(key => ids => saveCfg({ bleep: { effects: ids } }, false));
   wireCaptionStyle();
-  if (I.speech) { wireSpeakers(); loadSpeakers(); }
+  if (I.speech && !one) { wireSpeakers(); loadSpeakers(); }
   $("#pvAt").onchange = e => store.set("pvAt", e.target.value);
   $("#pvS").onchange = e => store.set("pvS", e.target.value);
   $$("[data-pv]").forEach(b => b.onclick = () => {
@@ -2844,7 +3040,14 @@ async function run(action, data = {}) {
   if (action === "timeline" || action === "markers" || action === "quick") { Object.assign(body, { count: data.count, min: data.min, max: data.max, replace: !!data.replace }); }
   if (action === "quick") { body.preset = store.get("preset", "medium"); body.title = "Finding the best moments (quick run)"; }
   S.mkBefore = action === "markers" || action === "quick" ? (data.replace ? 0 : (S.info.config.markers || []).length) : null;
-  if (action === "preview") { body.at = $("#pvAt").value.trim(); body.seconds = +$("#pvS").value || 10; S.pvFile = null; }
+  if (action === "preview") {
+    S.pvFile = null;
+    if (data.index !== undefined) Object.assign(body, { at: data.at, seconds: data.seconds, index: data.index });      // step 3: that whole Short
+    else {
+      body.at = $("#pvAt").value.trim(); body.seconds = +$("#pvS").value || 10;
+      const k = shortsList().findIndex(x => x.name === S.lookFor); if (k >= 0) body.index = k;
+    }
+  }
   if (action === "to-premiere") {
     const n = data.indexes ? data.indexes.length : data.index !== undefined ? 1 : S.info.config.shorts.length;
     body.title = data.index !== undefined ? "Sending " + S.info.config.shorts[+data.index].name + " to Premiere" : `Sending ${n} Short${n === 1 ? "" : "s"} to Premiere`;

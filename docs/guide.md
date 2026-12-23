@@ -131,6 +131,20 @@ see where you left off. Clicking a Short without changing it does not count.
 - Edges snap to markers and pauses. Hold **Alt** to move freely.
 - Click a Short to open its side panel: name, start, end, **Start/End = playhead**, **▶ Play it**, **Remove**.
 
+### Zooms and text
+
+In a Short's side panel. Everything here is placed by you, and stays where it is when you trim the Short.
+
+| You want to | Do this |
+|---|---|
+| Zoom in on something | Playhead where it starts, **+ Zoom at the playhead**, then **Aim** and click the spot on the video |
+| Change how it moves | The slider is how far in. **Hard cut**, **Quick**, **Smooth** or **Slow** is how it gets there and back |
+| Put words on the picture | **+ Text at the playhead**, then type. **Style and movement** has its font, colours, place, box and animation |
+| See it for real | **Preview this Short** renders it with its look, zooms and texts |
+| Give this Short another look | **Change its look** opens step 5 for this Short only |
+
+The player shows zooms while they are on. Texts and the look show in the preview.
+
 ### Caption editor
 
 Under the side panel. Changes are saved with the project and used by every render; Premiere is not touched.
@@ -141,6 +155,7 @@ Under the side panel. Changes are saved with the project and used by every rende
 | Fix the words | Type in its box (**Enter** = next line) |
 | Take one out / bring it back | ✕ / ↺ |
 | Fix its timing | Click into the line: **−0.1 / +0.1** or **◆ here** (the playhead) for start and end |
+| Give one caption its own look | Click into the line, then **Style**: font, size, colours, movement, place, tilt. Empty boxes follow the look |
 | Add one | **+ Caption at the playhead** |
 | Add words the captions missed | Dashed rows are speech heard with no caption: ✓ adds, ✕ skips, **Add all** |
 | Get better suggestions | **🎧 Listen again** re-hears just this Short with a bigger model (10–30 s). Each caption that sounds different shows **Heard:** with **Use** / ✕, or **Use all** |
@@ -161,11 +176,17 @@ Spells out drawn-out sounds as they happen: "AAAAHHH", "Ohhhh", "heh heh", "HAHA
 
 How the captions and the frame look. Saved per project.
 
+- **What are you changing?** The whole project, or one Short. A Short keeps only what you change on it and follows the
+  project for the rest. **Back to the project's look** clears it (zooms and texts stay).
+- **Only what I choose:** loud lines keep the normal size, and screams and laughs stay off until you switch them on in step 4.
 - **Presets:** 12 built in, plus **Save as my preset** for your own (shared across projects).
-- **Captions:** font, size, height on screen, case, words shown at once, pop-in animation,
+- **Captions:** font, size, place, tilt, case, words shown at once,
   spoken-word highlight (colour, bigger, box or fill), outline, shadow, spacing, background box.
 - **Punctuation:** keep, soften (keeps ? and !), or remove.
-- **Layout:** gameplay size over a blurred fill.
+- **Movement:** 13 ways for a line to come in, 5 to go out, and the speed. **Play it on the sample** is close to the
+  render; a preview is exact.
+- **Add a font:** any .ttf or .otf you have the rights to use. It is copied to `%LOCALAPPDATA%\ShortsToolkit\fonts` for every project.
+- **Picture:** size, which part shows, height in the frame, background (blurred, black or a colour), brightness, contrast, colour strength.
 - **Who's talking:** colour each caption by who said it. The spoken word (or its box) takes the
   speaker's colour, loud lines too. Two ways to find the speakers:
   - **Analyse voices on Albert:** voice analysis on this PC with free models (downloaded once,
@@ -259,6 +280,10 @@ behind a whole line (the Dark Box and TikTok Box looks) isn't in the template ye
 
 A plain `.srt` of the same captions goes into the bin *Shorts Toolkit captions (text)*: drag it onto
 the timeline when you want a Premiere caption track whose words you can retype (hide V3 then).
+
+**Not carried over:** zooms and texts you placed are marked (ZOOM, TEXT) for you to make there. The new movements play
+as Pop on V4, without tilt or sideways place, and picture place, background and colour are the render's only. The drawn
+captions on V3 have the full look.
 
 **What the toolkit changed is marked on each timeline** (Premiere's Markers panel lists them with notes):
 BEEP (the word Whisper heard and where the beep sits), YOUR EDIT (text changed / caption added / removed /

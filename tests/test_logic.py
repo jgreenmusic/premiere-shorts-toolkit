@@ -296,6 +296,121 @@ class RenderBatch(unittest.TestCase):
         self.assertIn("could not be rendered: " + expected, str(stop.exception))
 
 
+class ByHand(unittest.TestCase):
+    """Looks, movement, zooms and texts set by you (0.40.0)."""
+
+    def lines(self, end=2.2, **look):
+        import style
+        st = style.look({"look": look})
+        return style.line_events(["this", "is", "so"], [1.0, 1.08, 1.6], 1.0, end, False, st)
+
+    def test_every_movement_is_drawable(self):
+        import style
+        for a in list(style.MOVES_IN) + ["pop", "fade", "none"]:
+            for o in style.OUTS:
+                for ev in (self.lines(anim=a, anim_out=o, tilt=5, x=40), self.lines(anim=a, anim_out=o, end=1.03)):
+                    self.assertTrue(ev, (a, o))
+                    for _, _, _, t in ev:
+                        self.assertEqual(t.count("{"), t.count("}"), t)
+                        self.assertLessEqual(t.count("\\fad("), 1, t)
+                        self.assertLessEqual(t.count("\\pos(") + t.count("\\move("), 1, t)
+
+    def test_a_slam_keeps_its_line_breaks(self):
+        import style
+        st = style.look({"look": dict(font="Anton", size=190, anim="slam")})
+        self.assertEqual(style.keep_lines(["YOU", "DON'T", "LET"], st, 100), ("\\q2", None))
+        q, at = style.keep_lines("THIS IS SURELY FAR TOO LONG".split(), st, 100)
+        self.assertEqual((q, at), ("\\q2", 3))
+        self.assertEqual(style.keep_lines(["YOU"], style.look({}), 100), ("", None))        # the usual pop is left alone
+
+    def test_word_by_word_hides_what_is_not_said_yet(self):
+        ev = self.lines(anim="words", highlight=False)
+        self.assertEqual([t.count("alpha") for *_, t in ev], [1, 1, 0])
+
+    def test_a_caption_can_have_its_own_style(self):
+        import style
+        st = style.look({})
+        self.assertIs(style.own_style(st, {"font": None}), st)         # nothing set = the look itself
+        mine = style.own_style(st, {"font": "Anton", "size": 150, "position": 900})
+        t = style.line_events(["hi"], [0], 0, 1, False, mine)[0][3]
+        self.assertIn("\\fnAnton\\fs150", t)
+        self.assertIn("\\pos(540,1020)", t)
+
+    def test_texts_stay_out_of_the_captions(self):
+        import premiere_export
+        import style
+        ev = style.text_events([dict(start=1, end=3, text="LOOK\nhere", look=dict(box=True)), dict(start=1, end=3, text=" ")], {})
+        self.assertTrue(ev and all(e[2] == "TitleBox" for e in ev))
+        self.assertIn("LOOK\\Nhere", ev[0][3])
+        self.assertEqual(premiere_export.caption_clips(ev, 0, 10), [])
+
+    def test_a_short_without_settings_uses_the_projects(self):
+        import config
+        cfg = {"look": {"size": 76}, "layout": {}}
+        self.assertIs(config.for_short(cfg, dict(name="x", start=0, end=1)), cfg)
+        own = config.for_short(cfg, dict(look={"size": 99}, moves=[{}]))
+        self.assertEqual((own["look"]["size"], cfg["look"]["size"], len(own["moves"])), (99, 76, 1))
+
+    def test_older_renders_are_not_called_changed(self):
+        import stale
+        cfg, s = {"look": {}, "layout": {}}, dict(name="x", start=0, end=9)
+        was = stale.parts(cfg, s)
+        self.assertEqual(was, stale.parts(cfg, dict(s, look={}, moves=[], texts=[])))
+        self.assertNotEqual(was["look"], stale.parts(cfg, dict(s, texts=[dict(start=1, end=2, text="a")]))["look"])
+
+    def test_wide_video_ignores_vertical_positions(self):
+        import style
+        self.assertEqual(style.for_wide("{\\fs100\\pos(5,6)\\move(1,2,3,4,0,9)}a"), "{\\fs82}a")
+
+    def test_a_zoom_puts_the_spot_you_clicked_in_the_middle(self):
+        import subprocess
+        import numpy as np
+        import render
+        for x, y, side in ((30, 60, 50), (70, 40, 0)):
+            spot = "drawbox=x=iw*%.2f-10:y=ih*%.2f-10:w=20:h=20:color=white:t=fill" % (x / 100, y / 100)
+            f = render.layout_filter(1920, 1080, dict(blur_trim=.6, x=side, bg="black"), [dict(start=11, end=13, zoom=3, x=x, y=y, ease=.2)], 10, 14, "30/1")
+            raw = subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=black:s=1920x1080:r=30:d=4", "-filter_complex",
+                                  "[0:v]%s,%s,select='eq(n,60)+eq(n,105)',scale=1080:1920,format=gray[v]" % (spot, f), "-map", "[v]",
+                                  "-fps_mode", "passthrough", "-f", "rawvideo", "-"], capture_output=True, check=True).stdout
+            zoomed, plain = np.frombuffer(raw, np.uint8).reshape(2, 1920, 1080)
+            ys, xs = np.where(zoomed > 128)
+            self.assertAlmostEqual(xs.mean(), 540, delta=6)
+            self.assertAlmostEqual(ys.mean(), 960, delta=6)
+            self.assertGreater(len(xs), 5 * max(1, (plain > 128).sum()))       # bigger while it is on, back to normal after
+
+    def test_only_what_i_choose(self):
+        import laughs
+        import numpy as np
+        import screams
+        real = laughs.regions
+        laughs.regions = lambda ev: [dict(peak=.9, start=1.0, end=2.0, starts=[1.0], kind="Laughter")]
+        try:
+            on = lambda **c: laughs.plan_laughs([], np.ones(80000, np.float32), {}, [[0, 5]], c)[0]["on"]
+            self.assertEqual([on(), on(only_mine=True), on(only_mine=True, on=[1.0])], [True, False, True])
+        finally:
+            laughs.regions = real
+        self.assertEqual(screams.plan_screams([], [], [], np.zeros(16000, np.float32), {"only_mine": True}), [])
+
+    def test_fonts_you_add(self):
+        import shutil
+        import tempfile
+        import style
+        d, old = tempfile.mkdtemp(), style.my_fonts_dir
+        style.my_fonts_dir = lambda: os.path.join(d, "fonts")
+        try:
+            with open(style.font_path("Anton"), "rb") as f:
+                data = f.read()
+            name = style.add_font(data, "whatever.ttf")
+            self.assertIn(name, style.my_fonts())
+            for bad, fn in ((b"no", "a.ttf"), (data, "a.zip")):
+                with self.assertRaises(ValueError):
+                    style.add_font(bad, fn)
+            self.assertEqual(len(os.listdir(os.path.join(d, "fonts"))), 1)      # nothing left behind
+        finally:
+            style.my_fonts_dir = old
+            shutil.rmtree(d, ignore_errors=True)
+
+
 class GraphicsCardWhisper(unittest.TestCase):
     def tok(self, text, dtw, p=0.9):
         return {"text": text, "t_dtw": dtw, "p": p, "offsets": {"from": 0, "to": 0}}

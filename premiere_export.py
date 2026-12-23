@@ -99,7 +99,7 @@ def caption_clips(events, a, b, with_style=False):
     with_style: (start, end, text, "Main" / "Scream" / "Laugh") instead."""
     out = []
     for s, e, sty, text in events:
-        if e <= a or s >= b:
+        if e <= a or s >= b or sty.startswith("Title"):       # texts you placed are not captions
             continue
         s, e, t = max(s, a) - a, min(e, b) - a, plain(text)
         if out:
@@ -133,6 +133,12 @@ def changes(ctx, events, a, b, spans):
             if w[1] > a and w[0] < b and bad(w[2]):
                 say(w[0], w[1], "beep", w[2].strip(), "Whisper heard this word here. The beep (A2) covers %.2f-%.2f s; "
                     "stretch it if the word is still audible." % (max(0.0, w[0] - 0.04 - a), min(b, w[1] + 0.04) - a))
+    for m in ctx.cfg.get("moves") or []:                 # in the render only: Premiere has its own, better tools for these
+        say(float(m["start"]), float(m["end"]), "yours", "ZOOM %.1fx" % float(m.get("zoom", 1.4)),
+            "The render zooms in here on %d%% across, %d%% down. Keyframe Scale and Position on V2 to get it here too."
+            % (float(m.get("x", 50)), float(m.get("y", 50))))
+    for x in ctx.cfg.get("texts") or []:
+        say(float(x["start"]), float(x["end"]), "yours", "TEXT", "The render shows this text here: " + (x.get("text") or ""))
     edits = ctx.cfg.get("caption_edits") or {}
     fit = getattr(ctx, "fit", None) or {}
     n_own = len(ctx.seq.captions) if not getattr(ctx, "auto", False) else 0
@@ -227,7 +233,7 @@ def caption_layer(ctx, events, a, b, fps, path, wide=False):
     os.makedirs(work, exist_ok=True)
     st = style.wide_look(style.look(ctx.cfg)) if wide else style.look(ctx.cfg)
     ass = os.path.join(work, "premiere.ass")
-    style.write_ass(ass, [e for e in events if e[1] > a and e[0] < b], st=st, shift=a)
+    style.write_ass(ass, [e for e in events if e[1] > a and e[0] < b and not e[2].startswith("Title")], st=st, shift=a)
     style.copy_fonts(os.path.join(work, "fonts"), st)
     part = path + ".part.mov"
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i",
@@ -516,7 +522,7 @@ def safe(name):
     return re.sub(r'[<>:"/\\|?*]+', "-", name).strip() or "short"
 
 
-def export(ctx, events, jobs, log=print, out=None, record=None):
+def export(ctx, events, jobs, log=print, out=None, record=None, own=None):
     """jobs = [(name, start, end)]. Writes the media + one XML; returns the XML's path.
     record: the spoken lines style.build recorded - also writes each Short's captions as clips
     of the animated template (animated.json + animated.txt, placed by premiere_auto)."""
@@ -530,7 +536,8 @@ def export(ctx, events, jobs, log=print, out=None, record=None):
     seqs, srts, animated = [], [], []
     for n, (name, a, b) in enumerate(jobs, 1):
         log("[%d/%d] %s" % (n, len(jobs), name))
-        x, srt = short_sequence(ctx, events, name, a, b, os.path.join(d, safe(name)), xml, log, record is not None)
+        ctx_, events_, record_ = own(name) if own else (ctx, events, record)      # a Short with its own look
+        x, srt = short_sequence(ctx_, events_, name, a, b, os.path.join(d, safe(name)), xml, log, record is not None)
         seqs.append(x)
         if srt:
             srts.append(srt)
@@ -538,7 +545,7 @@ def export(ctx, events, jobs, log=print, out=None, record=None):
             import ae_template
             p = os.path.join(d, safe(name), "animated.json")
             with open(p, "w", encoding="utf-8") as f:
-                json.dump(ae_template.clips(events, record, a, b, ctx.cfg), f)
+                json.dump(ae_template.clips(events_, record_, a, b, ctx_.cfg), f)
             animated.append("%s\t%s" % (name, p))
     title = jobs[0][0] if len(jobs) == 1 else "Shorts"
     # a bin of its own per send: names repeat between sends, and Premiere's timeline list is in no useful
@@ -557,7 +564,7 @@ def export(ctx, events, jobs, log=print, out=None, record=None):
     return path
 
 
-def export_one(ctx, events, jobs, record, name="All Shorts - editable", log=print, out=None):
+def export_one(ctx, events, jobs, record, name="All Shorts - editable", log=print, out=None, own=None):
     """Every Short end to end on ONE timeline, with every caption and beep a clip you can reach
     without opening anything, and a marker where each Short starts. Uses the media of the last
     send where it can. Returns (the XML's path, its animated.txt for place-captions.jsx)."""
@@ -572,7 +579,8 @@ def export_one(ctx, events, jobs, record, name="All Shorts - editable", log=prin
     off, v1, v2, v3, voice, beeps, effects, music, marks, caps = 0.0, [], [], [], [], [], [], [], [], []
     for n, (short, a, b) in enumerate(jobs, 1):
         log("[%d/%d] %s" % (n, len(jobs), short))
-        p = short_parts(ctx, events, a, b, os.path.join(d, safe(short)), xml, short, log, off=off, reuse=True)
+        ctx_, events_, record_ = own(short) if own else (ctx, events, record)
+        p = short_parts(ctx_, events_, a, b, os.path.join(d, safe(short)), xml, short, log, off=off, reuse=True)
         v1 += p["v1"]
         v2 += p["v2"]
         v3 += p["v3"]
@@ -581,7 +589,7 @@ def export_one(ctx, events, jobs, record, name="All Shorts - editable", log=prin
         effects += p["effects"]
         music += p["music"]
         marks += [marker(off, off, short, "This Short starts here.", xml.rate)] + p["marks"]
-        for c in ae_template.clips(events, record, a, b, ctx.cfg):
+        for c in ae_template.clips(events_, record_, a, b, ctx_.cfg):
             caps.append(dict(c, start=round(c["start"] + off, 3), end=round(c["end"] + off, 3)))
         off += b - a
     vt = [track(v1), track(v2), track(v3), track([])]

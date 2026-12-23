@@ -73,12 +73,71 @@ def blur_filter():
             % (bw, bh, bw, bh, W, H))
 
 
-def layout_filter(src_w, src_h, blur_trim):
-    """Gameplay centred over a blurred copy (sizes from fg_size)."""
-    fg_w, fg_h = fg_size(src_w, src_h, blur_trim)
-    crop = "crop=%d:%d" % (min(fg_w, W), fg_h) if fg_w > W else "null"
-    return ("split[bg][fg];[bg]%s[b];[fg]scale=%d:%d,%s[f];[b][f]overlay=(W-w)/2:(H-h)/2"
-            % (blur_filter(), fg_w, fg_h, crop))
+def framing(layout):
+    """The layout settings with their defaults, kept within limits."""
+    ly = {k: v for k, v in (layout or {}).items() if v is not None}
+    num = lambda k, d, lo, hi: max(lo, min(hi, float(ly.get(k, d))))
+    return dict(blur_trim=num("blur_trim", 0.25, 0, 1), x=num("x", 50, 0, 100), y=num("y", 50, 0, 100),
+                bg=ly.get("bg", "blur"), bg_col=ly.get("bg_col", "000000"),
+                bright=num("bright", 0, -0.5, 0.5), contrast=num("contrast", 1, 0.5, 2), sat=num("sat", 1, 0, 3))
+
+
+def zoom_filter(moves, a, b, seen):
+    """The zooms you placed, as one ffmpeg filter on the recording, or "". seen: the middle of the
+    part of the picture that shows (0-1), so the point you zoom on ends up in the middle of the
+    Short. "perspective" moves by parts of a pixel: slow zooms stay smooth, where crop would step."""
+    ms = []
+    for m in sorted(moves or [], key=lambda m: float(m["start"])):
+        s, e = max(float(m["start"]), a) - a, min(float(m["end"]), b) - a
+        s = max(s, ms[-1]["e"]) if ms else s         # one zoom at a time
+        z = max(1.0, min(6.0, float(m.get("zoom", 1.4))))
+        if e - s >= 0.05 and z > 1.001:
+            ease = max(0.0, min(float(m.get("ease", 0.25)), (e - s) / 2))
+            ms.append(dict(s=s, e=e, z=z, ease=ease, x=float(m.get("x", 50)) / 100, y=float(m.get("y", 50)) / 100))
+    if not ms:
+        return ""
+    t = "on/%s"
+
+    def build(fps):
+        now = t % fps
+        amount = []
+        for m in ms:
+            if m["ease"] < 0.01:                     # a hard cut in and out
+                amount.append("%.4f*gte(%s,%.4f)*lt(%s,%.4f)" % (m["z"] - 1, now, m["s"], now, m["e"]))
+            else:
+                u = "clip(min((%s-%.4f)/%.4f,(%.4f-%s)/%.4f),0,1)" % (now, m["s"], m["ease"], m["e"], now, m["ease"])
+                amount.append("%.4f*%s*%s*(3-2*%s)" % (m["z"] - 1, u, u, u))
+        z = "(1+%s)" % "+".join(amount)
+
+        def pick(key):
+            out = "%.4f" % ms[-1][key]
+            for m in reversed(ms[:-1]):
+                out = "if(lt(%s,%.4f),%.4f,%s)" % (now, m["e"], m[key], out)
+            return out
+        left = "clip(%s-%.4f/%s,0,1-1/%s)" % (pick("x"), seen, z, z)
+        top = "clip(%s-0.5/%s,0,1-1/%s)" % (pick("y"), z, z)
+        x0, x1, y0, y1 = "W*%s" % left, "W*(%s+1/%s)" % (left, z), "H*%s" % top, "H*(%s+1/%s)" % (top, z)
+        return ("perspective=x0='%s':y0='%s':x1='%s':y1='%s':x2='%s':y2='%s':x3='%s':y3='%s':interpolation=cubic:eval=frame:enable='%s'"
+                % (x0, y0, x1, y0, x0, y1, x1, y1, "+".join("between(t,%.4f,%.4f)" % (m["s"], m["e"]) for m in ms)))
+    return build
+
+
+def layout_filter(src_w, src_h, layout, moves=None, a=0.0, b=0.0, fps="60/1"):
+    """The recording over its background: size, position and colour from the layout, plus zooms."""
+    ly = framing(layout)
+    fg_w, fg_h = fg_size(src_w, src_h, ly["blur_trim"])
+    over = max(0, fg_w - W)                          # px of the picture that don't fit: x says which side goes
+    crop = "crop=%d:%d:%d:0" % (min(fg_w, W), fg_h, int(round(over * ly["x"] / 100))) if over else "null"
+    seen = (over * ly["x"] / 100 + min(fg_w, W) / 2) / fg_w
+    zoom = zoom_filter(moves, a, b, seen)
+    colour = ""
+    if (ly["bright"], ly["contrast"], ly["sat"]) != (0, 1, 1):
+        colour = "eq=brightness=%.3f:contrast=%.3f:saturation=%.3f," % (ly["bright"], ly["contrast"], ly["sat"])
+    back = blur_filter()
+    if ly["bg"] in ("black", "color"):
+        back = "scale=%d:%d,setsar=1,drawbox=color=0x%s:t=fill" % (W, H, ly["bg_col"] if ly["bg"] == "color" else "000000")
+    return ("%ssplit[bg][fg];[bg]%s[b];[fg]%sscale=%d:%d,%s[f];[b][f]overlay=(W-w)/2:(H-h)*%.4f"
+            % (colour, back, zoom("(%s)" % fps) + "," if zoom else "", fg_w, fg_h, crop, ly["y"] / 100))
 
 
 def fade_filter(cfg, dur):
@@ -174,7 +233,7 @@ def make_short(ctx, a, b, out_path, events, log=print, preset="medium", crf=18, 
         events = ([e for e in events if e[1] > a and e[0] < b] if wide.get("captions", True) else []) + list(wide.get("cards") or [])
     style.write_ass(ass, events, st=st, shift=a)
     style.copy_fonts(os.path.join(work, "fonts"), st)
-    pic = wide_filter(wide.get("fade", 0), b - a) if wide else layout_filter(sw, sh, ctx.cfg["layout"]["blur_trim"])
+    pic = wide_filter(wide.get("fade", 0), b - a) if wide else layout_filter(sw, sh, ctx.cfg["layout"], ctx.cfg.get("moves"), a, b, fps)
     fl.append("[vcat]%s,ass=short.ass:fontsdir=fonts[vout]" % pic)
 
     # render to "<name>.part.mp4" first: a stopped or failed render never leaves a

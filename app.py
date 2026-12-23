@@ -526,7 +526,8 @@ def command(action, o):
     if action == "prepare":
         return ["prepare", p]
     if action == "preview":
-        return ["style", p, "--preview", str(o["at"]), "--seconds", str(o.get("seconds", 10))]
+        return ["style", p, "--preview", str(o["at"]), "--seconds", str(o.get("seconds", 10))] + (
+            ["--index", str(int(o["index"]))] if o.get("index") is not None else [])
     if action == "make":
         c = ["make", p, "--preset", o.get("preset", "medium")]
         if o.get("indexes"):
@@ -1037,7 +1038,7 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/look-options":
                 import style
                 return self.send_json(dict(
-                    fonts=style.font_list(),
+                    fonts=style.font_list(), my_fonts=list(style.my_fonts()),
                     presets=[dict(name=n, about=a, look=style.preset_look(n)) for n, a, _ in style.PRESETS],
                     mine=load_settings().get("look_presets", {})))
             if u.path == "/font":                         # caption fonts, for the Look tab's live sample
@@ -1125,6 +1126,18 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send_json(soundlib.add_stream(self.rfile, int(self.headers.get("Content-Length") or 0),
                                                               q.get("kind", "effect"), q.get("name", "")))
                 except ValueError as e:
+                    return self.send_json({"error": str(e)}, 400)
+            if u.path == "/api/fonts/add":                 # a font file you picked: the raw file is the body
+                import style
+                q = {k: v[0] for k, v in parse_qs(u.query).items()}
+                if self.remote or self.headers.get("X-Shorts-Toolkit") != "1":
+                    return self.send_json({"error": "That only works on the PC itself."}, 403)
+                size = int(self.headers.get("Content-Length") or 0)
+                if not 0 < size <= 40 << 20:
+                    return self.send_json({"error": "That file is empty or over 40 MB."}, 400)
+                try:
+                    return self.send_json({"name": style.add_font(self.rfile.read(size), q.get("name", ""))})
+                except (ValueError, OSError) as e:
                     return self.send_json({"error": str(e)}, 400)
             b = self.body()
             if not self.known_project(b.get("path")):

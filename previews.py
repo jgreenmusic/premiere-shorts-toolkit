@@ -27,8 +27,10 @@ def describe(cfg):
     return " · ".join(p for p in parts if p.strip())
 
 
-def save_info(path, at, seconds, cfg):
+def save_info(path, at, seconds, cfg, short=None):
     info = dict(at=at, seconds=seconds, when=time.time(), look=describe(cfg))
+    if short:
+        info["short"] = short
     with open(os.path.splitext(path)[0] + ".json", "w", encoding="utf-8") as f:
         json.dump(info, f)
 

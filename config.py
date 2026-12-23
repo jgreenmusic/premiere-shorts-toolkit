@@ -44,6 +44,8 @@ DEFAULTS = {
         "blur_trim": 0.25,        # 0 = whole gameplay visible with tall blur bands above/below;
                                   # 1 = gameplay fills the screen (sides cropped).
                                   # 0.25 = blur bands a quarter smaller than "whole gameplay"
+        # only there once you set them (render.framing has the defaults): x, y (0-100: which part of the
+        # picture shows, how high it sits), bg (blur / black / color), bg_col, bright, contrast, sat
     },
     "screams": {
         "loud": 1.6,              # how much louder than normal talk counts as a scream
@@ -170,6 +172,17 @@ def _merge(base, over):
         else:
             out[k] = v
     return out
+
+
+def for_short(cfg, short):
+    """The project's settings with one Short's own on top. A Short in cfg["shorts"] can carry
+        "look", "layout"   only the settings that differ from the project's
+        "moves"            zooms you placed: [{"start", "end", "zoom", "x", "y", "ease"}]
+        "texts"            words you put on the picture: [{"start", "end", "text", "look"}]
+    (times are timeline seconds, so trimming the Short does not move them). They live on the Short
+    itself: a new name keeps them. A Short with none of these gets cfg itself back."""
+    own = {k: short[k] for k in ("look", "layout", "moves", "texts") if short and short.get(k)}
+    return _merge(cfg, own) if own else cfg
 
 
 def load(outdir):

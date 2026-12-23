@@ -2,6 +2,24 @@
 
 Each problem found in real use gets an entry here: what went wrong, and what changed.
 
+## 0.40.0 - 2026-12-23
+
+- **More of the edit by hand.** Julian: "I have more control over the animations, font styles, and anything else editing
+  wise that would enhance each short". No AI in any of it: these only do what you set.
+  - **One Short, its own look.** Step 5 starts with *What are you changing?*: the whole project, or one Short. Only what
+    you change is kept with the Short; the rest follows the project.
+  - **Movement:** 13 ways in (new: slam, grow, slide up, drop, slide in from either side, swing, shake, word by word),
+    5 ways out, the speed, tilt, and left to right. **Play it on the sample** shows it without a render.
+  - **Your own fonts:** *Add a font* takes a .ttf or .otf.
+  - **One caption, its own style:** *Style* under a caption in step 3.
+  - **Zooms and text:** under a Short in step 3. Put a zoom at the playhead, click the spot on the video, choose how it
+    moves. Put any text on the picture. **Preview this Short** renders the Short with all of it.
+  - **Picture:** which part shows, height in the frame, a blurred, black or coloured background, brightness, contrast, colour.
+  - **Only what I choose:** loud lines, screams and laughs wait for you instead of being switched on for you.
+- Bounce plays to its end when the next word is said during it; it used to jump to its last frame.
+- Premiere: each Short is sent with its own look. Zooms and placed texts are marked on the timeline, not made there, and
+  the new movements play as Pop on the animated captions.
+
 ## 0.39.0 - 2026-12-23
 
 - **Captions and transcription.** Julian: "the subtitle generation and transcription isn't also as reliable as it

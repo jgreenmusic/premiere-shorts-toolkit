@@ -49,13 +49,18 @@ def parts(cfg, short, seq=None):
     sc, lg = cfg.get("screams") or {}, cfg.get("laughs") or {}
     pick = lambda d, key: sorted(t for t in d.get(key) or [] if near(_num(t)))
     keyed = lambda d, key: {k: v for k, v in sorted((d.get(key) or {}).items()) if near(_num(k))}
+    mine = {k: short[k] for k in ("look", "layout", "moves", "texts") if short.get(k)}
+    if sc.get("only_mine") or lg.get("only_mine"):
+        mine["only_mine"] = [bool(sc.get("only_mine")), bool(lg.get("only_mine"))]
     out = dict(
         trim=_h([round(a, 3), round(b, 3)]),
         captions=_h([edits, adds, bool(cfg.get("fit_timing", True))]),
         reactions=_h([sc.get("loud"), pick(sc, "on"), pick(sc, "off"), [x for x in sc.get("add") or [] if over(x)], keyed(sc, "letters"),
                       pick(lg, "on"), pick(lg, "off"), [x for x in lg.get("add") or [] if over(x)], keyed(lg, "style")]),
         look=_h([cfg.get("look"), cfg.get("layout"), cfg.get("bleep"), cfg.get("kind"), cfg.get("music")]
-                + ([cfg.get("speakers")] if (cfg.get("speakers") or {}).get("on") else [])))
+                + ([cfg.get("speakers")] if (cfg.get("speakers") or {}).get("on") else [])
+                # what is set on this Short alone; left out when nothing is, so older renders still match
+                + ([mine] if mine else [])))
     sf, bd = cfg.get("sfx") or {}, cfg.get("bed") or {}
     out["sound"] = _h([{k: v for k, v in sf.items() if k not in ("add", "off")},
                        [x for x in sf.get("add") or [] if near(_num(x.get("t")))],

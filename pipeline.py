@@ -127,7 +127,7 @@ def caption_list(project_path, start=None, end=None, seq=None):
     for n, a in enumerate(cfg.get("caption_adds") or []):
         if (start is not None and a["end"] < start) or (end is not None and a["start"] > end):
             continue
-        out.append(dict(key="add:%d" % n, start=a["start"], end=a["end"], orig=a["text"], text=a["text"],
+        out.append(dict(key="add:%d" % n, start=a["start"], end=a["end"], orig=a["text"], text=a["text"], look=a.get("look"),
                         hidden=False, added=True))
     for c in caps:
         if (start is not None and c.end_s < start) or (end is not None and c.start_s > end):
@@ -137,7 +137,7 @@ def caption_list(project_path, start=None, end=None, seq=None):
         c = cap.fitted(c, fit.get(c.index))          # the times a render uses (the key stays the original start)
         out.append(dict(key=k, start=round(c.start_s, 3), end=round(c.end_s, 3), orig=c.text,
                         text=e.get("text") if e.get("text") is not None else c.text, hidden=bool(e.get("hide")),
-                        new_start=e.get("start"), new_end=e.get("end")))
+                        new_start=e.get("start"), new_end=e.get("end"), look=e.get("look")))
     eff = lambda x, k: x.get("new_" + k) if x.get("new_" + k) is not None else x[k]
     out.sort(key=lambda x: eff(x, "start"))
     if rel["ranges"]:                            # a better model listened again: offer what it heard

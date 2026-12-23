@@ -139,7 +139,7 @@ def plan_laughs(captions, audio, ev, regions_voice, cfg, screams_on=()):
         fa, fb = free_space(a, b, spans)
         roomy = fb - fa >= MIN_ROOM
         loud = sc.loudness(audio, a, b) / normal
-        auto = r["peak"] >= CONFIDENT and roomy
+        auto = r["peak"] >= CONFIDENT and roomy and not cfg.get("only_mine")
         hit = lambda lst: any(near(x, lst) for x in r["starts"])     # your choices on either half of a joined laugh
         all_off = all(near(x, cfg.get("off", [])) for x in r["starts"])   # off only if you switched off every part
         on = (auto and not all_off) or (not auto and hit(cfg.get("on", [])))

@@ -25,7 +25,7 @@ from statistics import median
 import captions as cap
 from prproj import TICKS, Project, base_stem
 
-__version__ = "0.39.0"
+__version__ = "0.40.0"
 
 # What counts as "off". Seconds.
 START_TOL = 0.5       # caption appears this much before/after the first word.
@@ -423,14 +423,14 @@ def cmd_make(args):
     jobs = []
     if args.start is not None:
         a, b = parse_time(args.start), parse_time(args.end)
-        jobs.append((args.name or "short %s" % cap.fmt(a).replace(":", "-"), a, b))
+        jobs.append((args.name or "short %s" % cap.fmt(a).replace(":", "-"), a, b, {}))
     else:
         items = ctx.cfg["shorts"]
         if args.index is not None:
             items = [items[args.index]]
         elif args.indexes:
             items = [items[int(i)] for i in args.indexes.split(",") if i.strip() and int(i) < len(items)]
-        jobs = [(s["name"], float(s["start"]), float(s["end"])) for s in items]
+        jobs = [(s["name"], float(s["start"]), float(s["end"]), s) for s in items]
     if not jobs:
         sys.exit("No Shorts to render - add some in the app, or pass --start and --end.")
     out = args.out or shorts_dir(ctx)
@@ -442,7 +442,7 @@ def cmd_make(args):
         except OSError:
             pass
     failed, broken, used = [], [], {}
-    for n, (name, a, b) in enumerate(jobs, 1):
+    for n, (name, a, b, short) in enumerate(jobs, 1):
         if b <= a:
             print("  skipping %r: end is before start" % name)
             continue
@@ -455,7 +455,8 @@ def cmd_make(args):
             continue
         used[key] = name
         try:
-            render.make_short(ctx, a, b, path, events, preset=args.preset, name=name)
+            own, mine, _ = style.for_short(ctx, short, plan, events)
+            render.make_short(own, a, b, path, mine, preset=args.preset, name=name)
         except (subprocess.CalledProcessError, OSError) as e:       # nor must one bad Short
             why = "ffmpeg stopped with an error, see the lines above" if isinstance(e, subprocess.CalledProcessError) else e
             print("  NOT RENDERED: %s" % why)
@@ -467,7 +468,7 @@ def cmd_make(args):
             continue
         if not args.out:                         # what this video was made from, so a later change shows (stale.py)
             import stale
-            stale.record(ctx.outdir, name, stale.parts(ctx.cfg, dict(name=name, start=a, end=b), ctx.seq))
+            stale.record(ctx.outdir, name, stale.parts(ctx.cfg, dict(short, name=name, start=a, end=b), ctx.seq))
         print("  -> %s" % path)
     if failed or broken:
         sys.exit("\n" + "\n".join("%d Short(s) could not be %s: %s" % (len(x), what, ", ".join(x))
@@ -503,11 +504,15 @@ def cmd_to_premiere(args):
         import ae_template
         if ae_template.install_fonts():
             print("  New caption fonts were installed: restart Premiere if it is open, or it won't draw them.")
+    by_name = {s["name"]: s for s in items}
+
+    def own(name):
+        return style.for_short(ctx, by_name.get(name) or {}, plan, events, record)
     if args.one_timeline:
-        path, listing = premiere_export.export_one(ctx, events, jobs, record, out=args.out)
+        path, listing = premiere_export.export_one(ctx, events, jobs, record, out=args.out, own=own)
         print("\nDone. Timeline file: %s\nCaptions list: %s" % (path, listing))
         return
-    path = premiere_export.export(ctx, events, jobs, out=args.out, record=record)
+    path = premiere_export.export(ctx, events, jobs, out=args.out, record=record, own=own)
     print("\nDone. In Premiere: File > Import > %s" % path)
     print("Each Short is a timeline in the bin \"Shorts Toolkit - %s\"." % os.path.basename(ctx.base))
 
@@ -799,8 +804,12 @@ def cmd_style(args):
         t0 = parse_time(args.preview)
         import previews
         out = previews.new_path(ctx.outdir)            # a new name each time: the player never shows an old one
-        render.make_short(ctx, t0, min(t0 + args.seconds, ctx.seq.end_s), out, events, preset="veryfast", crf=20)
-        previews.save_info(out, t0, args.seconds, ctx.cfg)
+        name = None
+        if args.index is not None and 0 <= args.index < len(ctx.cfg["shorts"]):      # with that Short's own look, zooms and texts
+            name = ctx.cfg["shorts"][args.index]["name"]
+            ctx, events, _ = style.for_short(ctx, ctx.cfg["shorts"][args.index], plan, events)
+        render.make_short(ctx, t0, min(t0 + args.seconds, ctx.seq.end_s), out, events, preset="veryfast", crf=20, name=name)
+        previews.save_info(out, t0, args.seconds, ctx.cfg, name)
         previews.prune(ctx.outdir)
         print("Preview (%.0fs from %s) -> %s" % (args.seconds, cap.fmt(t0), out))
         return
@@ -1226,6 +1235,7 @@ def main():
     y.add_argument("--video", help="the sequence exported from Premiere WITH CAPTIONS OFF")
     y.add_argument("--start", default="0", help="timeline time the export starts at, if not 0 (e.g. 12:30)")
     y.add_argument("--preview", help="render a short test clip from this timeline time (e.g. 50:05)")
+    y.add_argument("--index", type=int, help="with --preview: use this Short's own look, zooms and texts")
     y.add_argument("--seconds", type=float, default=12, help="preview length (default 12)")
     y.add_argument("--no-highlight", action="store_true", help="no spoken-word highlight")
     y.add_argument("--loud", type=float, help="scream threshold (project setting if omitted)")

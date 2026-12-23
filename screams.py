@@ -261,10 +261,10 @@ def plan_screams(captions, regions, words, audio, cfg, sound_events=None):
         loud = ratio >= cfg.get("loud", LOUD_RATIO)
         # a soft "ohhhh": stretched, not screamed. Past HELD_MAX it's often more than one sound -> suggested
         held = not loud and cfg.get("held", HELD_MIN) <= e - s <= HELD_MAX
-        auto = loud or held
+        auto = (loud or held) and not cfg.get("only_mine")       # "only what I choose": found, but yours to switch on
         on = (auto and not near(s, cfg.get("off", []))) or (not auto and near(s, cfg.get("on", [])))
         plan.append(dict(start=s, end=e, tpl=tpl, bang=bang, replaces=idx, loud=ratio, soft=not loud,
-                         source="caption" if loud else ("drawn out" if held else "quiet caption"), on=on,
+                         source="caption" if loud and auto else ("drawn out" if held and auto else "quiet caption"), on=on,
                          was=", ".join(by_index[j].text for j in idx if j in by_index)))
     taken = [(p["start"], p["end"]) for p in plan]
     import sounds

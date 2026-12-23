@@ -54,7 +54,12 @@ def clips(events, record, a, b, cfg):
     items = []
     for r in record:
         if r["end"] > a and r["start"] < b:
-            items.append(dict(base, start=r["start"], end=r["end"], text=" ".join(r["words"]), abs_times=r["times"],
+            o = r.get("own")                         # a caption with its own style (new entrances play as Pop here)
+            mine = dict(base) if not o else dict(
+                base, font=fonts.index(o["font"]) if o["font"] in fonts else font, size=round(o["size"] / SIZE, 2), outline=o["outline"],
+                outline_col=o["outline_col"], shadow=o["shadow"], height=round(100.0 * o["margin_v"] / 1920, 3),
+                anim=ANIMATION.get(o.get("anim", "pop"), 0))
+            items.append(dict(mine, start=r["start"], end=r["end"], text=" ".join(r["words"]), abs_times=r["times"],
                               hl=HIGHLIGHT.get(r["mode"], 0), hl_col=r["col"], text_col=r["text_col"], hl_text=r["hl_text"],
                               loud=bool(r["loud"])))
     for s, e, kind, text in events:

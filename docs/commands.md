@@ -34,7 +34,7 @@ project has several. Add `-h` to any command for all its options. Times are `6:1
 
 | Command | Does |
 |---|---|
-| `style <project> --preview 6:18 [--seconds 12]` | Render a short test clip of the look. |
+| `style <project> --preview 6:18 [--seconds 12] [--index 0]` | Render a short test clip of the look. `--index`: with that Short's own look, zooms and texts. |
 | `style <project> --video export.mp4 [--start 12:30]` | Burn the captions onto a Premiere export (exported with captions off). |
 | `make <project>` | Render every Short. |
 | `make <project> --index 3` / `--indexes 0,3,5` | Render some. |
