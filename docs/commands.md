@@ -16,7 +16,7 @@ project has several. Add `-h` to any command for all its options. Times are `6:1
 | `markers <project> [--count 10] [--min 15] [--max 30] [--replace]` | Step 1: place markers on the best moments. Run again for more. |
 | `timeline <project> [--count 12] [--min 15] [--max 30]` | Analyse the whole video and suggest Shorts. |
 | `shorts <project>` | List the project's Shorts. |
-| `shorts <project> --from-markers [--min 5] [--max 180]` | Add every marker-to-marker segment. |
+| `shorts <project> --from-markers [--min 5] [--max 180]` | Add every marker that has a length as a Short, and the stretches between plain markers. |
 | `shorts <project> --add 6:18 6:45 [--name NAME]` | Add one Short. |
 
 ## Captions and sounds

@@ -132,7 +132,7 @@ def timeline_audio(seq, log=print, rate=RATE, window=None, cache_dir=None, track
 # 193 s, 6,150). An older project keeps the model of the transcript it already has - it is
 # never transcribed again by itself; "Transcribe again" in step 2 (shorts.py transcribe) does it.
 BEST_MODEL = "large-v3-turbo"
-_WORDS_NAME = re.compile(r"^words-[0-9a-f]{16}-(.+?)(-novad)?(-gpu)?\.json$")
+_WORDS_NAME = re.compile(r"^words-[0-9a-f]{16}-(.+?)(-novad)?(-gpu2?)?\.json$")
 
 
 def words_files(outdir):
@@ -174,36 +174,99 @@ def words_file(outdir, cfg=None):
     return (mine or [files[-1][0]])[-1]
 
 
-def transcribe(audio, cache_dir, model=None, log=print, vad=True):
+def _save_json(path, data):
+    """Written whole or not at all: a run stopped half way must not leave half a transcript."""
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path + ".part", "w", encoding="utf-8") as f:
+        json.dump(data, f)
+    os.replace(path + ".part", path)
+
+
+def start_at_voice(words, regions, join=0.2, longest=1.0, longest_sound=4.0):
+    """Whisper on the graphics card starts each word where the one before ended, so the first
+    word after a pause "starts" in the pause and its caption came up early. A word longer than
+    it takes to say starts where the voice under it starts, at most `longest` seconds before its end
+    (`longest_sound` for a drawn-out "Nooo")."""
+    runs = []
+    for a, b in regions:
+        if runs and a - runs[-1][1] < join:
+            runs[-1][1] = b
+        else:
+            runs.append([a, b])
+    import bisect
+    firsts = [r[0] for r in runs]
+    out = []
+    for w in words:
+        s, e, t = w[0], w[1], norm(w[2])
+        typical = 0.12 + 0.07 * len(t)
+        if e - s > 2 * typical:
+            latest = e - typical
+            i = bisect.bisect_left(firsts, e) - 1            # the last burst that began before the word's end
+            s = max(s, min(runs[i][0], latest)) if i >= 0 and runs[i][1] > s else latest
+            s = max(s, e - (longest_sound if INTERJECTION.match(t) else max(longest, typical)))
+        out.append([round(s, 3), e] + list(w[2:]))
+    return out
+
+
+def no_flashes(words, least=0.16):
+    """A word given almost no time (0.04 s) would flash by as a caption: it takes what it is
+    short of from the pause after it, else from the longer of its neighbours. Order is kept."""
+    out = [list(w) for w in words]
+    for i, w in enumerate(out):
+        short = least - (w[1] - w[0])
+        if short <= 0:
+            continue
+        nxt, prv = out[i + 1] if i + 1 < len(out) else None, out[i - 1] if i else None
+        room = nxt[0] - w[1] if nxt else short
+        take = min(short, max(0.0, room))
+        w[1], short = w[1] + take, short - take
+        if short > 0.001:
+            after = nxt[1] - nxt[0] - least if nxt else 0.0
+            before = prv[1] - prv[0] - least if prv and w[0] - prv[1] < 0.001 else 0.0
+            if after >= before and after > 0:
+                w[1] = nxt[0] = w[1] + min(short, after)
+            elif before > 0:
+                w[0] = prv[1] = w[0] - min(short, before)
+    return [[round(w[0], 3), round(w[1], 3)] + w[2:] for w in out]
+
+
+def transcribe(audio, cache_dir, model=None, log=print, vad=True, fresh=False):
     """faster-whisper word timestamps, cached by audio content + model. vad=False hears
     speech under loud game sound that the voice filter throws away (used for re-listens:
     on one Short it found 11 lines where the filtered pass found 1).
     With a graphics card build of Whisper (whisper_gpu.py) new transcripts are made there and
-    cached as words-<key>-gpu.json. A transcript made on the processor is still used first:
+    cached as words-<key>-gpu2.json (-gpu: made before 0.39.0). A transcript made on the processor is still used first:
     caption edits are keyed by caption start, and different words could orphan them.
+    fresh=True ("Transcribe again" with the same model) passes over those older ones.
     model=None: the project's own (project_model)."""
     import whisper_gpu
     model = model or project_model(cache_dir)
     key = audio_key(audio) + "-" + model + ("" if vad else "-novad")
     cache = os.path.join(cache_dir, "words-%s.json" % key)
-    gpu_cache = os.path.join(cache_dir, "words-%s-gpu.json" % key)
-    for c in (cache, gpu_cache):
-        if os.path.exists(c):
-            log("  using cached transcript %s" % os.path.basename(c))
-            with open(c, encoding="utf-8") as f:
-                return json.load(f)
+    gpu_cache = os.path.join(cache_dir, "words-%s-gpu2.json" % key)
     exe = whisper_gpu.find(model)
+    older = [] if fresh and exe else [cache, os.path.join(cache_dir, "words-%s-gpu.json" % key)]
+    for c in [gpu_cache] + older:
+        if os.path.exists(c):
+            try:
+                with open(c, encoding="utf-8") as f:
+                    words = json.load(f)
+            except ValueError:
+                log("  ! %s is damaged - listening again" % os.path.basename(c))
+                continue
+            log("  using cached transcript %s" % os.path.basename(c))
+            return words
     if exe:
         log("  transcribing with Whisper '%s' on the graphics card" % model)
-        try:
-            words = whisper_gpu.transcribe(exe, audio, model=model, vad=vad, log=log)
-        except Exception as e:
-            log("  ! graphics card Whisper failed (%s) - using the processor" % e)
-        else:
-            os.makedirs(cache_dir, exist_ok=True)
-            with open(gpu_cache, "w", encoding="utf-8") as f:
-                json.dump(words, f)
-            return words
+        for again in (False, True):              # a busy card often works the second time
+            try:
+                words = whisper_gpu.transcribe(exe, audio, model=model, vad=vad, log=log)
+            except Exception as e:
+                log("  ! graphics card Whisper failed (%s) - %s" % (e, "using the processor" if again else "trying once more"))
+            else:
+                words = no_flashes(start_at_voice(words, voice_regions(audio, cache_dir, log=log)))
+                _save_json(gpu_cache, words)
+                return words
     from faster_whisper import WhisperModel
     log("  transcribing with Whisper '%s' on CPU - this is the slow step" % model)
     wm = WhisperModel(model, device="cpu", compute_type="int8", cpu_threads=os.cpu_count() or 4)
@@ -216,9 +279,7 @@ def transcribe(audio, cache_dir, model=None, log=print, vad=True):
         if seg.end - last >= 60:
             last = seg.end
             log("    ... %s" % fmt(seg.end))
-    os.makedirs(cache_dir, exist_ok=True)
-    with open(cache, "w", encoding="utf-8") as f:
-        json.dump(words, f)
+    _save_json(cache, words)
     return words
 
 
@@ -615,9 +676,7 @@ def voice_regions(audio, cache_dir, log=print):
                       min_silence_duration_ms=120, speech_pad_ms=30)
     regions = [[round(r["start"] / RATE, 3), round(r["end"] / RATE, 3)]
                for r in get_speech_timestamps(audio, opts)]
-    os.makedirs(cache_dir, exist_ok=True)
-    with open(cache, "w", encoding="utf-8") as f:
-        json.dump(regions, f)
+    _save_json(cache, regions)
     return regions
 
 

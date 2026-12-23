@@ -2,6 +2,27 @@
 
 Each problem found in real use gets an entry here: what went wrong, and what changed.
 
+## 0.39.0 - 2026-12-23
+
+- **Captions and transcription.** Julian: "the subtitle generation and transcription isn't also as reliable as it
+  should be". Measured on 10 two-minute stretches of two recordings, against Premiere's own captions (which have
+  mistakes too, so this is agreement, not accuracy): 69 -> 73 % and 50 -> 63 % of the words agree.
+  - **Words were thrown away.** Two words ending on the same instant left one with no length, and it was dropped:
+    2 to 6 % of what Whisper heard. They now share the time.
+  - **Quiet talk and shouting never reached Whisper.** The voice filter ran on the raw sound at its default setting.
+    The sound is now levelled for listening (nothing rendered changes) and the filter lets more through.
+  - **Captions came up early after a pause.** On the graphics card a word starts where the one before ended, pause
+    included. It now starts where the voice does. More than half a second off after a pause: 38 -> 25 %, 26 -> 18 %.
+  - **Words out of order, captions that flash or hang.** Found on a full 87-minute session: 11 words out of order
+    (one caption had a length of -4 s) -> 0; captions under 0.15 s: 55 -> 21 of 3,508; none hangs for 10 s any more.
+  - A failed run on the graphics card is tried once more before the slow processor. A transcript cut off half way is
+    made again instead of breaking the project. Pressing Stop during **Transcribe again** leaves the project's model alone.
+  - Existing transcripts are kept, with the caption fixes tied to them. **Transcribe again** in step 2 uses the new way.
+- **One Short that fails to render no longer stops the batch**, and two Shorts with the same name no longer overwrite
+  each other: the second is reported.
+- Command line: a project given by a relative path could not be rendered; `shorts --from-markers` ignored where a
+  marker ends (three suggested Shorts became one).
+
 ## 0.38.0 - 2026-12-02
 
 - **Premiere Pro 2020.** Julian: "i need the studio shorts application to be able to make copies of the adobe

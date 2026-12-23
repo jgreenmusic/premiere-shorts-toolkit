@@ -261,6 +261,41 @@ class SpeechBeforeLaughs(unittest.TestCase):
         self.assertEqual(style.readable("x" * 100), 1.5)
 
 
+class RenderBatch(unittest.TestCase):
+    def test_one_bad_short_does_not_stop_the_rest(self):
+        import contextlib
+        import io
+        import subprocess
+        import tempfile
+        from types import SimpleNamespace as NS
+        import render
+        import shorts
+        import stale
+        import style
+        d, made = tempfile.mkdtemp(), []
+        items = [dict(name=n, start=0, end=5) for n in ("one", "bad", "two", "One")]
+        ctx = NS(cfg=dict(shorts=items), base=os.path.join(d, "p"), outdir=d, seq=None)
+
+        def fake(ctx, a, b, path, events, **k):
+            if k["name"] == "bad":
+                raise subprocess.CalledProcessError(1, "ffmpeg")
+            made.append(k["name"])
+        swaps = [(shorts, "load_ctx", lambda a: ctx), (shorts, "scream_plan", lambda c, a: []), (style, "build", lambda c, p: []),
+                 (render, "make_short", fake), (stale, "parts", lambda *a: {}), (stale, "record", lambda *a: None)]
+        old = [getattr(m, n) for m, n, _ in swaps]
+        try:
+            for m, n, f in swaps:
+                setattr(m, n, f)
+            with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(SystemExit) as stop:
+                shorts.cmd_make(NS(start=None, index=None, indexes=None, out=None, preset="fast"))
+        finally:
+            for (m, n, _), f in zip(swaps, old):
+                setattr(m, n, f)
+        self.assertEqual(made, ["one", "two"])
+        expected = "bad, One" if os.name == "nt" else "bad"
+        self.assertIn("could not be rendered: " + expected, str(stop.exception))
+
+
 class GraphicsCardWhisper(unittest.TestCase):
     def tok(self, text, dtw, p=0.9):
         return {"text": text, "t_dtw": dtw, "p": p, "offsets": {"from": 0, "to": 0}}
@@ -273,6 +308,101 @@ class GraphicsCardWhisper(unittest.TestCase):
         words = whisper_gpu.words_from([seg, {"text": " ", "offsets": {"from": 0, "to": 0}, "tokens": []}],
                                        lambda t: t + 10)
         self.assertEqual(words, [[11.0, 11.4, "Help", 0.7], [11.4, 12.3, "me", 0.4]])
+
+    def line(self, *words):
+        import whisper_gpu
+        return whisper_gpu.words_from([{"text": " x", "offsets": {"from": 1000, "to": 3000},
+                                        "tokens": [self.tok(" " + t, d) for t, d in words]}])
+
+    def test_words_on_the_same_instant_are_kept(self):
+        w = self.line(("get", 140), ("out", 200), ("now", 200))
+        self.assertEqual(texts(w), ["get", "out", "now"])
+        self.assertTrue(all(b[1] > b[0] and b[0] >= a[0] for a, b in zip(w, w[1:])))
+        self.assertEqual(w[-1][1], 2.0)
+
+    def test_a_first_word_with_no_time_shares_the_next_ones(self):
+        w = self.line(("oh", 100), ("my", 100), ("god", 160))
+        self.assertEqual([x[:3] for x in w], [[1.0, 1.2, "oh"], [1.2, 1.4, "my"], [1.4, 1.6, "god"]])
+
+    def test_a_loop_on_one_instant_still_goes(self):
+        self.assertEqual(texts(self.line(("no", 140), ("no", 140), ("No.", 140))), ["no"])
+
+    def test_a_line_with_no_time_at_all_is_left_out(self):
+        self.assertEqual(self.line(("a", -1), ("b", -1)), [])
+
+    def test_a_word_after_a_pause_starts_at_the_voice(self):
+        regions = [[0.0, 1.0], [3.0, 3.5]]
+        w = captions.start_at_voice([[0.5, 1.0, "wait", 0.9], [1.0, 3.4, "what", 0.9]], regions)
+        self.assertEqual([x[0] for x in w], [0.5, 3.0])
+        self.assertEqual(len(captions.auto_captions(w)[0]), 2)         # the pause splits the caption
+
+    def test_a_drawn_out_word_keeps_its_length(self):
+        w = captions.start_at_voice([[0.0, 5.0, "Nooo", 0.9], [5.0, 9.0, "door", 0.9]], [[2.0, 9.0]])
+        self.assertEqual([x[0] for x in w], [2.0, 8.0])
+
+    def test_a_sound_is_never_longer_than_four_seconds(self):
+        w = captions.start_at_voice([[0.0, 10.0, "Oh", 0.9]], [[0.0, 10.0]])
+        self.assertEqual(w[0][0], 6.0)
+
+    def test_a_line_that_begins_too_early_stays_in_order(self):
+        import whisper_gpu
+        seg = lambda a, *ws: {"text": " x", "offsets": {"from": a, "to": 9000}, "tokens": [self.tok(" " + t, d) for t, d in ws]}
+        w = whisper_gpu.words_from([seg(0, ("one", 100), ("two", 300)), seg(2000, ("three", 250), ("four", 400))])
+        self.assertEqual(texts(w), ["one", "two", "three", "four"])
+        self.assertTrue(all(a[1] <= b[0] < b[1] for a, b in zip(w, w[1:])))
+
+    def test_no_word_flashes_by(self):
+        w = captions.no_flashes([[0.0, 1.0, "a", 1], [1.0, 1.04, "b", 1], [1.04, 1.5, "c", 1], [2.0, 2.02, "d", 1]])
+        self.assertTrue(all(x[1] - x[0] >= 0.159 for x in w), w)
+        self.assertTrue(all(a[1] <= b[0] for a, b in zip(w, w[1:])), w)
+        self.assertEqual(texts(w), ["a", "b", "c", "d"])
+
+    def test_level_brings_up_quiet_talk_and_keeps_the_length(self):
+        import numpy as np
+        import whisper_gpu
+        x = np.concatenate([np.full(32000, 0.01), np.full(32007, 0.5)]).astype(np.float32)
+        y = whisper_gpu.level(x)
+        self.assertEqual((len(y), y.dtype), (len(x), np.float32))
+        self.assertGreater(y[8000], 0.05)
+        self.assertLess(y[-8000], 0.3)
+        self.assertEqual(len(whisper_gpu.level(x[:10])), 10)
+
+    def with_card(self, answers, before=None, **kw):
+        """captions.transcribe with a stand-in card. answers: words, or an error to raise."""
+        import json
+        import tempfile
+        import numpy as np
+        import whisper_gpu
+        d, audio = tempfile.mkdtemp(), np.zeros(16000, np.float32)
+        for name, text in (before or {}).items():
+            with open(os.path.join(d, "words-%s-small%s.json" % (captions.audio_key(audio), name)), "w") as f:
+                f.write(text)
+        answers = list(answers)
+
+        def fake(*a, **k):
+            x = answers.pop(0)
+            if isinstance(x, Exception):
+                raise x
+            return x
+        old = whisper_gpu.find, whisper_gpu.transcribe
+        whisper_gpu.find, whisper_gpu.transcribe = (lambda model="small": "whisper-cli.exe"), fake
+        try:
+            return texts(captions.transcribe(audio, d, model="small", log=lambda *a: None, **kw)), d
+        finally:
+            whisper_gpu.find, whisper_gpu.transcribe = old
+
+    def test_the_card_gets_a_second_try(self):
+        got, d = self.with_card([RuntimeError("busy"), [[0.1, 0.4, "hey", 0.9]]])
+        self.assertEqual(got, ["hey"])
+        self.assertFalse([f for f in os.listdir(d) if f.endswith(".part")])
+
+    def test_a_damaged_transcript_is_made_again(self):
+        self.assertEqual(self.with_card([[[0.1, 0.4, "hey", 0.9]]], {"": '[[0.1, 0.'})[0], ["hey"])
+
+    def test_listen_again_passes_over_the_old_transcript(self):
+        old = {"-gpu": '[[0.1, 0.4, "old", 0.9]]'}
+        self.assertEqual(self.with_card([], old)[0], ["old"])
+        self.assertEqual(self.with_card([[[0.1, 0.4, "new", 0.9]]], old, fresh=True)[0], ["new"])
 
     def test_processor_transcript_is_still_used_first(self):
         import json

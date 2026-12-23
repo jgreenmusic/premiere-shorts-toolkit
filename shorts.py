@@ -18,13 +18,14 @@ import csv
 import json
 import os
 import re
+import subprocess
 import sys
 from statistics import median
 
 import captions as cap
 from prproj import TICKS, Project, base_stem
 
-__version__ = "0.38.0"
+__version__ = "0.39.0"
 
 # What counts as "off". Seconds.
 START_TOL = 0.5       # caption appears this much before/after the first word.
@@ -322,9 +323,9 @@ def cmd_transcribe(args):
     if old_file:
         with open(old_file, encoding="utf-8") as f:
             before = json.load(f)
-    config.update(outdir, {"whisper_model": args.model})
     print("Transcribing with Whisper '%s' (was '%s')" % (args.model, old_model))
-    words = cap.transcribe(ctx.audio, outdir, model=args.model)
+    words = cap.transcribe(ctx.audio, outdir, model=args.model, fresh=args.model == old_model)
+    config.update(outdir, {"whisper_model": args.model})     # only once it worked: Stop leaves the project as it was
     print("%d words heard%s." % (len(words), " (%d before)" % len(before) if before is not None else ""))
     newly = sorted(lost(words) - lost(before), key=float)
     if newly:
@@ -440,15 +441,26 @@ def cmd_make(args):
             os.remove(leftover)
         except OSError:
             pass
-    failed = []
+    failed, broken, used = [], [], {}
     for n, (name, a, b) in enumerate(jobs, 1):
         if b <= a:
             print("  skipping %r: end is before start" % name)
             continue
         print("[%d/%d] %s  (%s - %s)" % (n, len(jobs), name, cap.fmt(a), cap.fmt(b)))
         path = os.path.join(out, safe_name(name) + ".mp4")
+        key = os.path.normcase(path)
+        if key in used:                          # the second would silently replace the first
+            print("  NOT RENDERED: %r would overwrite %r - give one of them another name" % (name, used[key]))
+            broken.append(name)
+            continue
+        used[key] = name
         try:
             render.make_short(ctx, a, b, path, events, preset=args.preset, name=name)
+        except (subprocess.CalledProcessError, OSError) as e:       # nor must one bad Short
+            why = "ffmpeg stopped with an error, see the lines above" if isinstance(e, subprocess.CalledProcessError) else e
+            print("  NOT RENDERED: %s" % why)
+            broken.append(name)
+            continue
         except render.InUse as e:                # one locked file must not stop the rest of the batch
             print("  NOT REPLACED: %s" % e)
             failed.append(name)
@@ -457,8 +469,9 @@ def cmd_make(args):
             import stale
             stale.record(ctx.outdir, name, stale.parts(ctx.cfg, dict(name=name, start=a, end=b), ctx.seq))
         print("  -> %s" % path)
-    if failed:
-        sys.exit("\n%d Short(s) could not be replaced: %s" % (len(failed), ", ".join(failed)))
+    if failed or broken:
+        sys.exit("\n" + "\n".join("%d Short(s) could not be %s: %s" % (len(x), what, ", ".join(x))
+                                  for x, what in ((failed, "replaced"), (broken, "rendered")) if x))
     print("\nDone. Shorts are in %s" % out)
 
 
@@ -589,10 +602,12 @@ def cmd_shorts(args):
     cfg = ctx.cfg
     if args.from_markers:
         seq = ctx.seq
-        cuts = [m.start_s for m in seq.markers] + [seq.end_s]
+        # same rules as the app: a marker with a length is a Short, plain ones are cut points
+        spans = [(m.start_s, m.start_s + m.dur_s) for m in seq.markers if m.dur_s > 0.5]
+        cuts = [m.start_s for m in seq.markers if m.dur_s <= 0.5] + [seq.end_s]
         have = {(round(s["start"], 1), round(s["end"], 1)) for s in cfg["shorts"]}
         added = 0
-        for a, b in zip(cuts, cuts[1:]):
+        for a, b in spans + list(zip(cuts, cuts[1:])):
             if not (args.min <= b - a <= args.max) or (round(a, 1), round(b, 1)) in have:
                 continue
             cfg["shorts"].append(dict(name="Clip %02d - %s" % (len(cfg["shorts"]) + 1, cap.fmt(a)[:-3]),
@@ -1216,6 +1231,8 @@ def main():
     y.add_argument("--loud", type=float, help="scream threshold (project setting if omitted)")
     y.set_defaults(func=cmd_style)
     args = ap.parse_args()
+    if getattr(args, "project", None):          # ffmpeg runs in another folder: a relative path would not be found there
+        args.project = os.path.abspath(args.project)
     from pipeline import ProjectError
     try:
         args.func(args)

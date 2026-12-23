@@ -170,7 +170,8 @@ def transcript_info(outdir, cfg):
     import whisper_gpu
     files, cur = cap.words_files(outdir), cap.words_file(outdir, cfg)
     on = next(((m, g) for p, m, g in files if p == cur), ("", False))
-    return dict(model=cap.project_model(outdir, cfg), current=on[0], gpu=on[1],
+    old = bool(on[1] and cur and not cur.endswith("-gpu2.json"))      # made before the 0.39.0 listening fixes
+    return dict(model=cap.project_model(outdir, cfg), current=on[0], gpu=on[1], old=old,
                 kept=sorted({m for _, m, _ in files if m and m != on[0]}), best=cap.BEST_MODEL,
                 gpu_found=bool(whisper_gpu.find(cap.BEST_MODEL)))
 

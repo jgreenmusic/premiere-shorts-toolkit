@@ -2569,12 +2569,12 @@ function transcriptCard() {
   if (!T || !S.info.speech) return;
   const where = g => g ? "on the graphics card" : "on the processor";
   const pace = T.gpu_found ? "about 2 minutes per 90 minutes of video on the graphics card" : "about 9 minutes per hour of video on the processor";
-  const up = T.current && T.current !== T.best && !T.kept.includes(T.best);     // kept: the row below switches to it
+  const up = T.current && (T.current === T.best ? T.old : !T.kept.includes(T.best));     // kept: the row below switches to it
   $("#view").insertAdjacentHTML("beforeend", `<div class="card">
     <div class="card-head"><div class="grow"><h3>Transcript</h3>
       <p>${T.current ? `This project's words come from Whisper <b>${esc(T.current)}</b>, ${where(T.gpu)}.`
         : `Not transcribed yet. The first step that needs the words uses Whisper <b>${esc(T.model)}</b>${T.gpu_found ? " on the graphics card" : ""}.`}
-      ${up ? ` <b>${esc(T.best)}</b> usually hears more (on an 87-minute recording: 7,175 words against 6,300 with small) and takes ${pace}. The current transcript is kept, so you can switch back. If the toolkit wrote this project's captions, the log says whether any of your caption fixes stop lining up.` : ""}</p></div>
+      ${up ? ` <b>${esc(T.best)}</b> ${T.current === T.best ? "now hears quiet and shouted talk better, and" : "usually hears more (on an 87-minute recording: 7,175 words against 6,300 with small) and"} takes ${pace}. The current transcript is kept, so you can switch back. If the toolkit wrote this project's captions, the log says whether any of your caption fixes stop lining up.` : ""}</p></div>
       ${up ? `<button class="btn" data-transcribe="${esc(T.best)}" ${dis()}>Transcribe again with ${esc(T.best)}</button>` : ""}</div>
     ${T.kept.length ? `<div class="row">${T.kept.map(m => `<button class="btn sm" data-transcribe="${esc(m)}" ${dis()}>Use ${esc(m)} again</button>`).join("")}<span class="hint">kept, so switching back is quick</span></div>` : ""}
   </div>`);
